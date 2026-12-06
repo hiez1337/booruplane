@@ -1,34 +1,143 @@
-import { Copy, Download, FolderOpen, RotateCw, Trash2, X } from "lucide-react";
-import { useEffect } from "react";
+import { ArrowUpRight, Copy, Download, Film, FolderOpen, Image as ImageIcon, Loader2, Maximize2, RotateCw, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../api";
 import { getDict } from "../i18n";
-import { formatBytes } from "../lib/url";
+import { isVideoUrl } from "../lib/media";
+import { formatBytes, mediaProxyStripUrl, mediaProxyUrl } from "../lib/url";
 import { useAppStore } from "../store";
-import type { DownloadStatus } from "../types";
+import type { DownloadStatus, DownloadTask, Post } from "../types";
+
+const GIF_EXT_RE = /\.gif(?:$|\?)/i;
+const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v)(?:$|\?)/i;
+
+function resolveDownloadThumbnailSrc(task: DownloadTask, memPost?: Post): string {
+  const directPreview = task.preview_url?.trim() || memPost?.preview_url?.trim() || "";
+  if (directPreview) {
+    return mediaProxyUrl(directPreview, true);
+  }
+  const url = task.url.trim();
+  if (!url || isVideoUrl(url)) {
+    return "";
+  }
+  if (GIF_EXT_RE.test(url)) {
+    return mediaProxyUrl(url, true);
+  }
+  return mediaProxyStripUrl(url, undefined, 240);
+}
+
+function DownloadThumbnail({
+  task,
+  memPost,
+  busy,
+  title,
+  onClick,
+}: {
+  task: DownloadTask;
+  memPost?: Post;
+  busy: boolean;
+  title: string;
+  onClick: () => void;
+}) {
+  const [imgError, setImgError] = useState(false);
+  const isVideo = isVideoUrl(task.url) || VIDEO_EXT_RE.test(task.filename);
+  const isGif = GIF_EXT_RE.test(task.url) || GIF_EXT_RE.test(task.filename);
+  const thumbSrc = resolveDownloadThumbnailSrc(task, memPost);
+  const extMatch = task.filename.match(/\.([a-z0-9]+)$/i);
+  const badge = isVideo ? (extMatch ? extMatch[1].toUpperCase() : "VIDEO") : isGif ? "GIF" : null;
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy}
+      title={title}
+      className="group relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-line bg-raised transition-colors hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg disabled:opacity-60"
+    >
+      {thumbSrc && !imgError ? (
+        <img
+          src={thumbSrc}
+          alt={`#${task.post_id}`}
+          loading="lazy"
+          decoding="async"
+          onError={() => setImgError(true)}
+          className="h-full w-full object-cover transition-transform duration-150 group-hover:scale-105"
+        />
+      ) : isVideo ? (
+        <Film className="h-4 w-4 text-faint" />
+      ) : (
+        <ImageIcon className="h-4 w-4 text-faint" />
+      )}
+
+      <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
+        {busy ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
+        ) : (
+          <Maximize2 className="h-3.5 w-3.5 text-white" />
+        )}
+      </span>
+
+      {badge && (
+        <span className="pointer-events-none absolute bottom-0.5 right-0.5 rounded px-1 py-px font-mono text-[8.5px] font-semibold leading-none tracking-tight text-white bg-black/75">
+          {badge}
+        </span>
+      )}
+    </button>
+  );
+}
 
 export function DownloadsView() {
   const {
     downloads,
+    posts,
+    favPosts,
+    collectionPosts,
     refreshDownloads,
     cancelDownload,
     retryDownload,
     clearFinishedDownloads,
+    jumpToDownloadPost,
     showToast,
     language,
   } = useAppStore(
     useShallow((s) => ({
       downloads: s.downloads,
+      posts: s.posts,
+      favPosts: s.favPosts,
+      collectionPosts: s.collectionPosts,
       refreshDownloads: s.refreshDownloads,
       cancelDownload: s.cancelDownload,
       retryDownload: s.retryDownload,
       clearFinishedDownloads: s.clearFinishedDownloads,
+      jumpToDownloadPost: s.jumpToDownloadPost,
       showToast: s.showToast,
       language: s.settings.language,
     }))
   );
 
+  const [jumpingId, setJumpingId] = useState<string | null>(null);
   const t = getDict(language);
+
+  const knownPostsMap = useMemo(() => {
+    const map = new Map<string, Post>();
+    for (const list of [posts, favPosts, collectionPosts]) {
+      for (const p of list) {
+        const key = `${p.site}:${p.id}`;
+        if (!map.has(key)) map.set(key, p);
+      }
+    }
+    return map;
+  }, [posts, favPosts, collectionPosts]);
+
+  const handleJump = async (task: DownloadTask, openLightbox: boolean) => {
+    if (jumpingId) return;
+    setJumpingId(task.id);
+    try {
+      await jumpToDownloadPost(task, { openLightbox });
+    } finally {
+      setJumpingId((prev) => (prev === task.id ? null : prev));
+    }
+  };
 
   useEffect(() => {
     void refreshDownloads();
@@ -111,35 +220,69 @@ export function DownloadsView() {
                   : task.status === "completed"
                   ? 100
                   : 0;
+              const isJumping = jumpingId === task.id;
+              const memPost = knownPostsMap.get(`${task.site}:${task.post_id}`);
               return (
                 <div
                   key={task.id}
-                  className="rounded-ctl border border-line bg-panel px-3.5 py-2.5"
+                  className="rounded-ctl border border-line bg-panel px-3 py-2"
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate font-mono text-[12.5px] font-medium text-fg">
-                          {task.filename}
-                        </span>
-                        <span className={`shrink-0 rounded-badge px-1.5 py-0.5 text-[11px] font-medium ${meta.cls}`}>
-                          {meta.label}
-                        </span>
-                      </div>
-                      <div className="tnum mt-0.5 flex items-center gap-2 font-mono text-[11px] text-faint">
-                        <span>
-                          {task.site} #{task.post_id}
-                        </span>
-                        <span>·</span>
-                        <span>
-                          {formatBytes(task.downloaded_bytes)}
-                          {task.total_bytes ? ` / ${formatBytes(task.total_bytes)}` : ""}
-                        </span>
-                        {task.error && <span className="truncate text-danger">· {task.error}</span>}
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <DownloadThumbnail
+                        task={task}
+                        memPost={memPost}
+                        busy={isJumping}
+                        title={t.downloads.openPreview}
+                        onClick={() => void handleJump(task, true)}
+                      />
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate font-mono text-[12.5px] font-medium text-fg">
+                            {task.filename}
+                          </span>
+                          <span className={`shrink-0 rounded-badge px-1.5 py-0.5 text-[11px] font-medium ${meta.cls}`}>
+                            {meta.label}
+                          </span>
+                        </div>
+                        <div className="tnum mt-0.5 flex items-center gap-2 font-mono text-[11px] text-faint">
+                          <button
+                            type="button"
+                            disabled={jumpingId !== null}
+                            onClick={() => void handleJump(task, false)}
+                            title={t.downloads.openInFeed}
+                            className="inline-flex items-center gap-1 rounded px-1 -mx-1 text-faint transition-colors hover:bg-raised hover:text-fg disabled:opacity-60"
+                          >
+                            <span>
+                              {task.site} #{task.post_id}
+                            </span>
+                          </button>
+                          <span>·</span>
+                          <span>
+                            {formatBytes(task.downloaded_bytes)}
+                            {task.total_bytes ? ` / ${formatBytes(task.total_bytes)}` : ""}
+                          </span>
+                          {task.error && <span className="truncate text-danger">· {task.error}</span>}
+                        </div>
                       </div>
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={jumpingId !== null}
+                        onClick={() => void handleJump(task, false)}
+                        title={t.downloads.openInFeed}
+                        className="flex h-7 items-center gap-1 rounded-badge bg-raised px-2 text-[11.5px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-60"
+                      >
+                        {isJumping ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        )}
+                        <span className="hidden sm:inline">{t.downloads.openInFeed}</span>
+                      </button>
                       {(task.status === "queued" || task.status === "downloading") && (
                         <button
                           type="button"

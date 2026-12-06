@@ -485,6 +485,8 @@ pub struct DownloadTask {
     pub post_id: u64,
     pub md5: String,
     pub url: String,
+    #[serde(default)]
+    pub preview_url: Option<String>,
     pub filename: String,
     pub target_path: String,
     pub total_bytes: Option<u64>,

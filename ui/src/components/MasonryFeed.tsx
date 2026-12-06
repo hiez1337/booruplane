@@ -40,6 +40,7 @@ const PostCard = memo(function PostCard({
   item,
   source,
   selected,
+  highlighted,
   selectMode,
   hoverVideoPreview,
   isSiteFav,
@@ -52,6 +53,7 @@ const PostCard = memo(function PostCard({
   item: PositionedCard;
   source: LightboxSource;
   selected: boolean;
+  highlighted?: boolean;
   selectMode: boolean;
   hoverVideoPreview: boolean;
   isSiteFav: boolean;
@@ -383,7 +385,11 @@ const PostCard = memo(function PostCard({
         }
       }}
       className={`group cursor-pointer overflow-hidden rounded-ctl bg-raised ${
-        selected ? "ring-2 ring-fg" : "ring-1 ring-line hover:ring-line-strong"
+        selected
+          ? "ring-2 ring-fg"
+          : highlighted
+          ? "ring-2 ring-ok"
+          : "ring-1 ring-line hover:ring-line-strong"
       }`}
     >
       {imgError && !stripLoaded ? (
@@ -672,6 +678,8 @@ export const MasonryFeed = memo(function MasonryFeed({
     language,
     reportScrollPosition,
     scrollRestoreRequest,
+    highlightedPostUid,
+    highlightedSource,
     siteFavoriteIds,
   } = useAppStore(
     useShallow((s) => ({
@@ -690,6 +698,8 @@ export const MasonryFeed = memo(function MasonryFeed({
       language: s.settings.language,
       reportScrollPosition: s.reportScrollPosition,
       scrollRestoreRequest: s.scrollRestoreRequest,
+      highlightedPostUid: s.highlightedPostUid,
+      highlightedSource: s.highlightedSource,
       siteFavoriteIds: s.siteFavoriteIds,
     }))
   );
@@ -698,43 +708,12 @@ export const MasonryFeed = memo(function MasonryFeed({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const scrollRafRef = useRef<number | null>(null);
   const appliedRestoreNonceRef = useRef<number>(0);
+  const prevResetKeyRef = useRef<string | number>(resetKey);
   const layoutRef = useRef<MasonryLayoutState | null>(null);
   const [containerWidth, setContainerWidth] = useState(1000);
+  const [layoutReady, setLayoutReady] = useState(false);
   const [scrollBucket, setScrollBucket] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(800);
-
-  // Reset scroll to 0 on new searches, OR restore exact scrollTop on Back/Forward history navigation
-  useEffect(() => {
-    if (
-      scrollRestoreRequest &&
-      scrollRestoreRequest.source === source &&
-      scrollRestoreRequest.nonce !== appliedRestoreNonceRef.current
-    ) {
-      appliedRestoreNonceRef.current = scrollRestoreRequest.nonce;
-      const top = scrollRestoreRequest.top;
-      window.requestAnimationFrame(() => {
-        if (scrollerRef.current) {
-          scrollerRef.current.scrollTop = top;
-        }
-        setScrollBucket(Math.floor(top / SCROLL_BUCKET_PX) * SCROLL_BUCKET_PX);
-        reportScrollPosition(source, top);
-      });
-      return;
-    }
-    if (scrollerRef.current) {
-      scrollerRef.current.scrollTop = 0;
-    }
-    setScrollBucket(0);
-    reportScrollPosition(source, 0);
-  }, [resetKey, source, scrollRestoreRequest, reportScrollPosition]);
-
-  useEffect(() => {
-    return () => {
-      if (scrollRafRef.current !== null) {
-        window.cancelAnimationFrame(scrollRafRef.current);
-      }
-    };
-  }, []);
 
   useEffect(() => {
     const el = scrollerRef.current;
@@ -744,6 +723,9 @@ export const MasonryFeed = memo(function MasonryFeed({
       const nextH = Math.max(300, el.clientHeight);
       setContainerWidth((prev) => (prev === nextW ? prev : nextW));
       setViewportHeight((prev) => (prev === nextH ? prev : nextH));
+      if (el.clientWidth > 0) {
+        setLayoutReady(true);
+      }
     };
     updateSize();
     const ro = new ResizeObserver(updateSize);
@@ -763,6 +745,69 @@ export const MasonryFeed = memo(function MasonryFeed({
     layoutRef.current = next;
     return next;
   }, [posts, columns, containerWidth, layoutMode]);
+
+  // Reset scroll to 0 on new searches, OR restore saved scrollTop on Back/Forward history navigation
+  useEffect(() => {
+    const resetChanged = prevResetKeyRef.current !== resetKey;
+    prevResetKeyRef.current = resetKey;
+
+    if (
+      scrollRestoreRequest &&
+      scrollRestoreRequest.source === source &&
+      scrollRestoreRequest.nonce !== appliedRestoreNonceRef.current
+    ) {
+      if (scrollRestoreRequest.focusUid) {
+        return;
+      }
+      appliedRestoreNonceRef.current = scrollRestoreRequest.nonce;
+      const top = scrollRestoreRequest.top;
+      window.requestAnimationFrame(() => {
+        if (scrollerRef.current) {
+          scrollerRef.current.scrollTop = top;
+        }
+        setScrollBucket(Math.floor(top / SCROLL_BUCKET_PX) * SCROLL_BUCKET_PX);
+        reportScrollPosition(source, top);
+      });
+      return;
+    }
+
+    if (resetChanged || !scrollRestoreRequest || scrollRestoreRequest.source !== source) {
+      if (scrollerRef.current) {
+        scrollerRef.current.scrollTop = 0;
+      }
+      setScrollBucket(0);
+      reportScrollPosition(source, 0);
+    }
+  }, [resetKey, source, scrollRestoreRequest, reportScrollPosition]);
+
+  // Scroll cleanly to a jumped post once the real measured column layout is available
+  useEffect(() => {
+    if (
+      !layoutReady ||
+      !scrollRestoreRequest ||
+      scrollRestoreRequest.source !== source ||
+      !scrollRestoreRequest.focusUid ||
+      scrollRestoreRequest.nonce === appliedRestoreNonceRef.current
+    ) {
+      return;
+    }
+    const focusCard = layout.items.find((c) => c.post.uid === scrollRestoreRequest.focusUid);
+    if (!focusCard && layout.items.length === 0) {
+      return;
+    }
+    appliedRestoreNonceRef.current = scrollRestoreRequest.nonce;
+    const vh = scrollerRef.current?.clientHeight || viewportHeight;
+    const targetTop = focusCard
+      ? Math.max(0, Math.round(focusCard.top - Math.max(40, (vh - focusCard.height) / 2)))
+      : scrollRestoreRequest.top;
+    window.requestAnimationFrame(() => {
+      if (scrollerRef.current) {
+        scrollerRef.current.scrollTop = targetTop;
+      }
+      setScrollBucket(Math.floor(targetTop / SCROLL_BUCKET_PX) * SCROLL_BUCKET_PX);
+      reportScrollPosition(source, targetTop);
+    });
+  }, [layoutReady, layout, source, scrollRestoreRequest, viewportHeight, reportScrollPosition]);
 
   // O(C log(N/C) + K) column-bucketed binary search for visible virtualized cards
   const visibleItems = useMemo(
@@ -865,6 +910,7 @@ export const MasonryFeed = memo(function MasonryFeed({
                   item={item}
                   source={source}
                   selected={selectedSet.has(item.post.uid)}
+                  highlighted={highlightedPostUid === item.post.uid && highlightedSource === source}
                   selectMode={selectMode}
                   hoverVideoPreview={hoverVideoPreview}
                   isSiteFav={Boolean(siteFavoriteIds[item.post.uid])}

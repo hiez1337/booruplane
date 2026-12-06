@@ -194,6 +194,7 @@ export interface DownloadTask {
   post_id: number;
   md5: string;
   url: string;
+  preview_url?: string | null;
   filename: string;
   target_path: string;
   total_bytes: number | null;

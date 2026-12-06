@@ -70,6 +70,7 @@ export interface ScrollRestoreRequest {
   source: LightboxSource;
   top: number;
   nonce: number;
+  focusUid?: string;
 }
 
 interface CachedFeedSnapshot {
@@ -143,6 +144,8 @@ interface AppStore {
   navHistory: NavHistoryEntry[];
   navIndex: number;
   scrollRestoreRequest: ScrollRestoreRequest | null;
+  highlightedPostUid: string | null;
+  highlightedSource: LightboxSource | null;
 
   // Multi-select
   selectMode: boolean;
@@ -207,6 +210,7 @@ interface AppStore {
   cancelDownload: (id: string) => Promise<void>;
   retryDownload: (id: string) => Promise<void>;
   clearFinishedDownloads: () => Promise<void>;
+  jumpToDownloadPost: (task: DownloadTask, opts?: { openLightbox?: boolean }) => Promise<void>;
 
   refreshAuthStatus: () => Promise<void>;
   saveSettings: (next: AppSettings) => Promise<void>;
@@ -236,6 +240,7 @@ let feedRequestSeq = 0;
 let favRequestSeq = 0;
 let scrollRestoreSeq = 0;
 let blacklistSyncSeq = 0;
+let highlightTimer: number | null = null;
 const MAX_NAV_HISTORY = 60;
 const MAX_FEED_CACHE = 15;
 const recentFeedCache = new Map<string, CachedFeedSnapshot>();
@@ -382,6 +387,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
   navHistory: [],
   navIndex: -1,
   scrollRestoreRequest: null,
+  highlightedPostUid: null,
+  highlightedSource: null,
 
   selectMode: false,
   selectedUids: [],
@@ -1209,6 +1216,138 @@ export const useAppStore = create<AppStore>((set, get) => ({
   clearFinishedDownloads: async () => {
     await api.clearFinishedDownloads().catch(() => {});
     await get().refreshDownloads();
+  },
+
+  jumpToDownloadPost: async (task, opts) => {
+    const state = get();
+    const dict = getDict(state.settings.language);
+    const openViewer = Boolean(opts?.openLightbox);
+
+    const flashHighlight = (uid: string) => {
+      if (highlightTimer !== null) {
+        window.clearTimeout(highlightTimer);
+      }
+      set({ highlightedPostUid: uid, highlightedSource: "feed" });
+      highlightTimer = window.setTimeout(() => {
+        highlightTimer = null;
+        if (get().highlightedPostUid === uid) {
+          set({ highlightedPostUid: null, highlightedSource: null });
+        }
+      }, 2600);
+    };
+
+    const existingInFeed =
+      state.activeSite === task.site
+        ? state.posts.find((p) => p.site === task.site && p.id === task.post_id)
+        : undefined;
+
+    if (existingInFeed) {
+      set((s) => ({
+        ...pushNavEntry(s, makeEntryFromState(s, { section: "feed" })),
+        section: "feed",
+        selectedUids: [],
+        scrollRestoreRequest: {
+          source: "feed",
+          top: 0,
+          nonce: ++scrollRestoreSeq,
+          focusUid: existingInFeed.uid,
+        },
+        ...(openViewer ? { lightboxPostUid: existingInFeed.uid, lightboxSource: "feed" as const } : {}),
+      }));
+      flashHighlight(existingInFeed.uid);
+      return;
+    }
+
+    const fromMem =
+      state.favPosts.find((p) => p.site === task.site && p.id === task.post_id) ??
+      state.collectionPosts.find((p) => p.site === task.site && p.id === task.post_id) ??
+      null;
+
+    try {
+      const resolved = fromMem ?? (await api.getPostDetail(task.site, task.post_id));
+      if (!resolved) {
+        get().showToast(dict.downloads.postNotFound, "warn");
+        return;
+      }
+
+      const latest = get();
+      const nowInFeed =
+        latest.activeSite === task.site
+          ? latest.posts.find((p) => p.uid === resolved.uid)
+          : undefined;
+
+      if (nowInFeed) {
+        set((s) => ({
+          ...pushNavEntry(s, makeEntryFromState(s, { section: "feed" })),
+          section: "feed",
+          selectedUids: [],
+          scrollRestoreRequest: {
+            source: "feed",
+            top: 0,
+            nonce: ++scrollRestoreSeq,
+            focusUid: nowInFeed.uid,
+          },
+          ...(openViewer ? { lightboxPostUid: nowInFeed.uid, lightboxSource: "feed" as const } : {}),
+        }));
+        flashHighlight(nowInFeed.uid);
+        return;
+      }
+
+      const targetTag = `id:${task.post_id}`;
+      const nextPosts = [resolved];
+      saveFeedSnapshot(
+        feedCacheKey(
+          task.site,
+          targetTag,
+          null,
+          latest.sortOrder,
+          latest.excludeAi,
+          latest.antiPromo
+        ),
+        {
+          posts: nextPosts,
+          page: 0,
+          hasMore: false,
+          filteredCount: 0,
+        }
+      );
+
+      set((s) => ({
+        ...pushNavEntry(
+          s,
+          makeEntryFromState(s, {
+            section: "feed",
+            activeSite: task.site,
+            activeTags: targetTag,
+            ratingFilter: null,
+          })
+        ),
+        section: "feed",
+        activeSite: task.site,
+        searchInput: targetTag,
+        activeTags: targetTag,
+        ratingFilter: null,
+        posts: nextPosts,
+        page: 0,
+        hasMore: false,
+        filteredCount: 0,
+        feedLoading: false,
+        feedError: null,
+        authRequired: false,
+        selectedUids: [],
+        scrollRestoreRequest: {
+          source: "feed",
+          top: 0,
+          nonce: ++scrollRestoreSeq,
+          focusUid: resolved.uid,
+        },
+        ...(openViewer ? { lightboxPostUid: resolved.uid, lightboxSource: "feed" as const } : {}),
+      }));
+      flashHighlight(resolved.uid);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      get().showToast(msg || dict.downloads.postNotFound, "error");
+    }
   },
 
   refreshAuthStatus: async () => {

@@ -87,6 +87,7 @@ impl Database {
                 post_id INTEGER NOT NULL,
                 md5 TEXT NOT NULL,
                 url TEXT NOT NULL,
+                preview_url TEXT,
                 filename TEXT NOT NULL,
                 target_path TEXT NOT NULL,
                 total_bytes INTEGER,
@@ -119,6 +120,21 @@ impl Database {
                 "INSERT INTO collections (name, description, created_at) VALUES (?1, ?2, ?3)",
                 params!["Избранное", "Локальная коллекция по умолчанию", now_rfc3339()],
             )?;
+        }
+
+        let mut has_preview_col = false;
+        {
+            let mut stmt = conn.prepare("PRAGMA table_info(download_history)")?;
+            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            for name in cols.flatten() {
+                if name == "preview_url" {
+                    has_preview_col = true;
+                    break;
+                }
+            }
+        }
+        if !has_preview_col {
+            conn.execute("ALTER TABLE download_history ADD COLUMN preview_url TEXT", [])?;
         }
 
         // One-time upgrade so existing profiles created when hover_video_preview defaulted to false
@@ -443,12 +459,18 @@ impl Database {
     pub fn upsert_download_task(&self, task: &DownloadTask) -> Result<()> {
         let conn = self.conn.lock().expect("db lock poisoned");
         let status_str = task.status.as_str();
+        let preview_clean = task
+            .preview_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let mut stmt = conn.prepare_cached(
             "INSERT INTO download_history (
-                id, site, post_id, md5, url, filename, target_path,
+                id, site, post_id, md5, url, preview_url, filename, target_path,
                 total_bytes, downloaded_bytes, status, error, created_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(id) DO UPDATE SET
+                preview_url = COALESCE(excluded.preview_url, download_history.preview_url),
                 total_bytes = excluded.total_bytes,
                 downloaded_bytes = excluded.downloaded_bytes,
                 status = excluded.status,
@@ -461,6 +483,7 @@ impl Database {
             task.post_id as i64,
             task.md5,
             task.url,
+            preview_clean,
             task.filename,
             task.target_path,
             task.total_bytes.map(|b| b as i64),
@@ -475,7 +498,7 @@ impl Database {
     pub fn list_download_history(&self) -> Result<Vec<DownloadTask>> {
         let conn = self.conn.lock().expect("db lock poisoned");
         let mut stmt = conn.prepare_cached(
-            "SELECT id, site, post_id, md5, url, filename, target_path,
+            "SELECT id, site, post_id, md5, url, preview_url, filename, target_path,
                     total_bytes, downloaded_bytes, status, error, created_at
              FROM download_history
              ORDER BY created_at DESC
@@ -483,7 +506,7 @@ impl Database {
         )?;
         let rows = stmt.query_map([], |row| {
             let site_raw: String = row.get(1)?;
-            let status_raw: String = row.get(9)?;
+            let status_raw: String = row.get(10)?;
             let status = DownloadStatus::from_str_lossy(&status_raw);
             Ok(DownloadTask {
                 id: row.get(0)?,
@@ -491,13 +514,14 @@ impl Database {
                 post_id: row.get::<_, i64>(2)?.max(0) as u64,
                 md5: row.get(3)?,
                 url: row.get(4)?,
-                filename: row.get(5)?,
-                target_path: row.get(6)?,
-                total_bytes: row.get::<_, Option<i64>>(7)?.map(|v| v.max(0) as u64),
-                downloaded_bytes: row.get::<_, i64>(8)?.max(0) as u64,
+                preview_url: row.get(5)?,
+                filename: row.get(6)?,
+                target_path: row.get(7)?,
+                total_bytes: row.get::<_, Option<i64>>(8)?.map(|v| v.max(0) as u64),
+                downloaded_bytes: row.get::<_, i64>(9)?.max(0) as u64,
                 status,
-                error: row.get(10)?,
-                created_at: row.get(11)?,
+                error: row.get(11)?,
+                created_at: row.get(12)?,
             })
         })?;
         let mut out = Vec::new();
@@ -619,6 +643,7 @@ mod tests {
             post_id: 101,
             md5: "abc123md5".to_string(),
             url: "https://wimg.rule34.xxx/f.jpg".to_string(),
+            preview_url: Some("https://wimg.rule34.xxx/thumbnails/1/thumbnail_abc123md5.jpg".to_string()),
             filename: "rule34_101_abc123md5.jpg".to_string(),
             target_path: "C:/tmp/rule34_101_abc123md5.jpg".to_string(),
             total_bytes: Some(1000),
@@ -630,7 +655,51 @@ mod tests {
         db.upsert_download_task(&task).unwrap();
         assert!(db.has_completed_md5("abc123md5").unwrap());
         assert!(!db.has_completed_md5("other_md5").unwrap());
+        let listed = db.list_download_history().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            listed[0].preview_url.as_deref(),
+            Some("https://wimg.rule34.xxx/thumbnails/1/thumbnail_abc123md5.jpg")
+        );
 
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn download_history_preview_url_migrates_legacy_table() {
+        let dir = std::env::temp_dir().join(format!("booruplane_dl_mig_{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy_dl.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE download_history (
+                    id TEXT PRIMARY KEY,
+                    site TEXT NOT NULL,
+                    post_id INTEGER NOT NULL,
+                    md5 TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    filename TEXT NOT NULL,
+                    target_path TEXT NOT NULL,
+                    total_bytes INTEGER,
+                    downloaded_bytes INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    error TEXT,
+                    created_at TEXT NOT NULL
+                );
+                INSERT INTO download_history
+                    (id, site, post_id, md5, url, filename, target_path, total_bytes, downloaded_bytes, status, error, created_at)
+                VALUES
+                    ('old-1', 'rule34', 77, 'm77', 'https://wimg.rule34.xxx/old.jpg', 'old.jpg', 'C:/tmp/old.jpg', 50, 50, 'completed', NULL, '2026-01-01T00:00:00Z');",
+            )
+            .unwrap();
+        }
+        let db = Database::open(&path).unwrap();
+        let history = db.list_download_history().unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].id, "old-1");
+        assert_eq!(history[0].preview_url, None);
         drop(db);
         let _ = fs::remove_dir_all(&dir);
     }

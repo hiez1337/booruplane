@@ -202,6 +202,9 @@ const ru = {
     statusSkipped: "Дубликат",
     cancel: "Отмена",
     retry: "Повтор",
+    openInFeed: "К посту в ленте",
+    openPreview: "Открыть просмотр",
+    postNotFound: "Пост не найден или удалён на сайте",
   },
   history: {
     historyTitle: "История поиска",
@@ -664,6 +667,9 @@ const en: I18nDict = {
     statusSkipped: "Duplicate",
     cancel: "Cancel",
     retry: "Retry",
+    openInFeed: "View in feed",
+    openPreview: "Open viewer",
+    postNotFound: "Post not found or removed on site",
   },
   history: {
     historyTitle: "Search History",

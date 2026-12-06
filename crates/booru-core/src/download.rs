@@ -158,6 +158,24 @@ fn disambiguate_filename(
     (fallback.clone(), target_dir.join(fallback))
 }
 
+fn pick_task_preview_url(post: &Post) -> Option<String> {
+    let preview = post.preview_url.trim();
+    if !preview.is_empty() && validate_media_url(preview).is_ok() {
+        return Some(preview.to_string());
+    }
+    let sample = post.sample_url.trim();
+    if !sample.is_empty() {
+        let lower = sample.to_ascii_lowercase();
+        let is_video = [".mp4", ".webm", ".mov", ".m4v"]
+            .iter()
+            .any(|ext| lower.contains(ext));
+        if !is_video && validate_media_url(sample).is_ok() {
+            return Some(sample.to_string());
+        }
+    }
+    None
+}
+
 pub struct DownloadManager {
     tasks: Arc<RwLock<HashMap<String, DownloadTask>>>,
     cancellers: Arc<RwLock<HashMap<String, watch::Sender<bool>>>>,
@@ -266,6 +284,7 @@ impl DownloadManager {
                 post_id: post.id,
                 md5: post.md5.clone(),
                 url: valid_url.to_string(),
+                preview_url: pick_task_preview_url(&post),
                 filename,
                 target_path: target_path.display().to_string(),
                 total_bytes: None,

@@ -210,6 +210,7 @@ async fn download_manager_dedups_by_md5_and_sanitizes_filenames() {
         post_id: 909,
         md5: "md5_existing_hash".to_string(),
         url: p.file_url.clone(),
+        preview_url: Some(p.preview_url.clone()),
         filename: "rule34_909_md5_existing_hash.png".to_string(),
         target_path: dir.join("rule34_909_md5_existing_hash.png").display().to_string(),
         total_bytes: Some(123),
