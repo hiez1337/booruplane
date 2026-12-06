@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <script>
+      try {
+        var saved = localStorage.getItem("booruplane-theme");
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (saved === "light") {
+          document.documentElement.dataset.theme = "light";
+          if (meta) meta.content = "light";
+        } else if (saved === "system") {
+          var isLight = window.matchMedia("(prefers-color-scheme: light)").matches;
+          document.documentElement.dataset.theme = isLight ? "light" : "dark";
+          if (meta) meta.content = "light dark";
+        } else {
+          document.documentElement.dataset.theme = "dark";
+          if (meta) meta.content = "dark";
+        }
+      } catch (_) {}
+    </script>
+    <title>BooruPlane</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

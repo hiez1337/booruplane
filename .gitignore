@@ -1,0 +1,33 @@
+# Archived reference repository & local presentation render assets
+reference/
+presentation/
+
+# Build outputs
+target/
+dist/
+ui/dist/
+src-tauri/target/
+
+# Dependencies
+node_modules/
+ui/node_modules/
+
+# Local secrets & databases
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+secrets.json
+
+# Generated Tauri schema artifacts
+src-tauri/gen/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

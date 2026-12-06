@@ -1,0 +1,28 @@
+[package]
+name = "booruplane"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "BooruPlane — минималистичный десктопный клиент для booru-площадок на Rust + Tauri v2"
+
+[lib]
+name = "booruplane_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+booru-core = { path = "../crates/booru-core" }
+image.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio.workspace = true
+url.workspace = true

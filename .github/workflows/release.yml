@@ -1,0 +1,208 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - name: Validate release tag
+        shell: pwsh
+        run: |
+          $tag = $env:RELEASE_TAG
+          if ($tag -notmatch '^v\d+\.\d+\.\d+([\-+][0-9A-Za-z.-]+)?$') {
+            throw "Invalid release tag '$tag' (expected vX.Y.Z)."
+          }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
+          persist-credentials: false
+
+      - name: Verify version parity across manifests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = $env:RELEASE_TAG.TrimStart('v')
+
+          $cargoVersion = $null
+          $inWorkspacePkg = $false
+          foreach ($line in (Get-Content -Path "Cargo.toml" -Encoding UTF8)) {
+            if ($line -match '^\s*\[workspace\.package\]\s*$') {
+              $inWorkspacePkg = $true
+              continue
+            }
+            if ($inWorkspacePkg -and $line -match '^\s*\[') {
+              break
+            }
+            if ($inWorkspacePkg -and $line -match '^\s*version\s*=\s*"([^"]+)"') {
+              $cargoVersion = $Matches[1]
+              break
+            }
+          }
+
+          $rootPkgVersion = (Get-Content -Path "package.json" -Raw -Encoding UTF8 | ConvertFrom-Json).version
+          $uiPkgVersion = (Get-Content -Path "ui/package.json" -Raw -Encoding UTF8 | ConvertFrom-Json).version
+          $tauriVersion = (Get-Content -Path "src-tauri/tauri.conf.json" -Raw -Encoding UTF8 | ConvertFrom-Json).version
+
+          Write-Output "Release tag:       v$expected"
+          Write-Output "Cargo.toml:        $cargoVersion"
+          Write-Output "package.json:      $rootPkgVersion"
+          Write-Output "ui/package.json:   $uiPkgVersion"
+          Write-Output "tauri.conf.json:   $tauriVersion"
+
+          $mismatches = @()
+          if ($cargoVersion -ne $expected) { $mismatches += "Cargo.toml ($cargoVersion != $expected)" }
+          if ($rootPkgVersion -ne $expected) { $mismatches += "package.json ($rootPkgVersion != $expected)" }
+          if ($uiPkgVersion -ne $expected) { $mismatches += "ui/package.json ($uiPkgVersion != $expected)" }
+          if ($tauriVersion -ne $expected) { $mismatches += "src-tauri/tauri.conf.json ($tauriVersion != $expected)" }
+
+          if ($mismatches.Count -gt 0) {
+            throw "Version parity check failed: $($mismatches -join '; ')"
+          }
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-win-x64
+
+      - name: Verify invariants & build frontend
+        run: |
+          pnpm --prefix ui install --frozen-lockfile
+          node scripts/check_invariants.mjs
+          pnpm --prefix ui run typecheck
+          pnpm --prefix ui run build
+
+      - name: Run Rust clippy, tests & build portable release executable
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --workspace --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package portable ZIP, SHA256SUMS, and release notes
+        shell: pwsh
+        run: |
+          $tag = $env:RELEASE_TAG
+          $stage = "dist-stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/booruplane.exe" "$stage/booruplane.exe"
+          Copy-Item "README.md", "README.en.md", "LICENSE", "SECURITY.md" "$stage/"
+          $zip = "booruplane-$tag-windows-x64.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zip -Force
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zip" | Set-Content -Encoding ASCII "SHA256SUMS.txt"
+
+          $notes = ""
+          if (Test-Path "CHANGELOG.md") {
+            $lines = Get-Content -Path "CHANGELOG.md" -Encoding UTF8
+            $escapedTag = [regex]::Escape($tag)
+            $inSection = $false
+            $collected = [System.Collections.Generic.List[string]]::new()
+            foreach ($line in $lines) {
+              if (-not $inSection) {
+                if ($line -match "^##\s+\[$escapedTag\]") {
+                  $inSection = $true
+                }
+              } else {
+                if ($line -match '^##\s+\[') { break }
+                $collected.Add($line)
+              }
+            }
+            $notes = ($collected -join "`n").Trim()
+          }
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            $notes = "BooruPlane $tag portable Windows x64 release."
+          }
+          $notes = "$notes`n`n**SHA-256 (``$zip``)**: ``$hash``"
+          [System.IO.File]::WriteAllText((Join-Path $PWD "release-notes.md"), "$notes`n", [System.Text.UTF8Encoding]::new($false))
+
+      - name: Verify packaged ZIP and SHA256SUMS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          $zip = "booruplane-$tag-windows-x64.zip"
+
+          $checksumLine = (Get-Content -Path "SHA256SUMS.txt" -Encoding ASCII | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
+          if ($checksumLine -notmatch '^([0-9a-fA-F]{64})\s+(.+)$') {
+            throw "Unexpected SHA256SUMS.txt format: '$checksumLine'"
+          }
+          $recordedHash = $Matches[1].ToLowerInvariant()
+          $recordedFile = $Matches[2].Trim()
+          if ($recordedFile -ne $zip) {
+            throw "SHA256SUMS.txt filename mismatch: expected '$zip', got '$recordedFile'"
+          }
+          $actualHash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $recordedHash) {
+            throw "SHA-256 mismatch for ${zip}: recorded=$recordedHash actual=$actualHash"
+          }
+
+          $smokeDir = Join-Path ([System.IO.Path]::GetTempPath()) ("booruplane-smoke-" + [guid]::NewGuid().ToString('N'))
+          try {
+            Expand-Archive -Path $zip -DestinationPath $smokeDir -Force
+            $exe = Join-Path $smokeDir "booruplane.exe"
+            if (-not (Test-Path -LiteralPath $exe)) {
+              throw "Extracted ZIP does not contain booruplane.exe"
+            }
+            $bytes = [System.IO.File]::ReadAllBytes($exe)
+            if ($bytes.Length -lt 1048576 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+              throw "booruplane.exe is missing valid PE header or is unexpectedly small ($($bytes.Length) bytes)"
+            }
+            Write-Output "Verified $zip ($($bytes.Length) B executable, sha256=$actualHash)"
+          } finally {
+            if (Test-Path -LiteralPath $smokeDir) {
+              Remove-Item -LiteralPath $smokeDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          body_path: release-notes.md
+          generate_release_notes: false
+          make_latest: true
+          files: |
+            booruplane-*-windows-x64.zip
+            SHA256SUMS.txt

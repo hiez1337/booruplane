@@ -1,0 +1,16 @@
+{
+  "name": "booruplane",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "setup": "pnpm --prefix ui install",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "tauri": "tauri",
+    "verify:invariants": "node scripts/check_invariants.mjs",
+    "verify": "node scripts/check_invariants.mjs && pnpm --prefix ui run typecheck && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm --prefix ui run build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0"
+  }
+}
