@@ -3,9 +3,9 @@
 <div align="center">
   <img src="src-tauri/icons/128x128.png" width="72" height="72" alt="BooruPlane Icon" />
 
-  <p><strong>Fast, native desktop booru client in Rust + Tauri v2 with zero-ad isolated login, Windows DPAPI credential vault, and local HTTP Range media proxy.</strong></p>
+  <p><strong>Native Windows booru client in Rust + Tauri v2: blocks login ads, encrypts keys with Windows DPAPI, and proxies media locally.</strong></p>
 
-  <img src="docs/screenshots/workspace.png" width="100%" alt="BooruPlane Workspace Overview (Flat Obsidian Dark theme, 6 columns, Score sort, 82 posts)" />
+  <img src="docs/screenshots/workspace.png" width="100%" alt="BooruPlane Workspace (Flat Obsidian Dark theme, 6 columns, Score sort, 82 posts)" />
 
   <br />
   <br />
@@ -27,18 +27,18 @@
 
 ## Project Overview
 
-**BooruPlane** is a lightweight Windows 10 and 11 desktop client built to replace ad-heavy browser tabs with a crisp virtualized feed, predictable security boundaries, and local SQLite persistence.
+**BooruPlane** is a Windows 10 and 11 desktop app that replaces ad-heavy browser tabs with a fast virtualized feed backed by a local SQLite database.
 
 > [!NOTE]
-> Live-app screenshots are captured without blurring the UI or general feed cards; only personal account IDs (`ID ••••••`), API keys, and Windows user paths are masked/redacted, with selective blur applied solely to specific cards in `favorites.png` and `feed-newest.png`.
+> Screenshots are captured straight from the running app without blurring the feed: only personal account IDs (`ID ••••••`), API keys, and Windows usernames are hidden. Selective blur covers only specific cards in `favorites.png` and `feed-newest.png`.
 
-- **Multi-Provider Core (`BooruAdapter`)**: full **Rule34.xxx** support (tag search, live post-count autocomplete, ratings, sorting, image notes, comments, and user favorites sync) paired with architectural **Gelbooru** and **Danbooru** stubs.
-- **Virtualized Masonry & Grid Feed**: smooth GPU-accelerated vertical hover-scroll for tall comic strips (`strip=360` sharp resize), hover video previews, and built-in anti-promo / anti-AI tag filtering without scraping bloat HTML pages.
-- **`booru-media://` Proxy, LRU Disk Cache & CDN Routing**: bounded HTTP `Range` streaming for video playback, selectable **Preferred CDN Location** (`Default`, `Central USA`, `East USA`, `West USA`, `EU`, `API-CDN`) with automatic fallback, strict CDN host allowlists, and preservation of `?<id>` query parameters.
-- **Dedicated Tag Blacklist Manager**: filterable interface for single tags, rating exclusions, and compound `AND` rules (up to the 100-tag limit) with two-way account synchronization and offline local fallback.
-- **Borderless Lightbox & Reader Mode**: minimal built-in **VideoPlayer** (frame stepping, A-B looping, speed and volume controls), vertical comic **Reader Mode** with adjustable width, and a structured tag/artist/comment sidebar.
-- **Isolated WebView2 Login & DPAPI Vault**: dedicated login window featuring 3-layer ad, popup, and redirect blocking with automatic capture of `api_key`, `user_id`, and session cookies, encrypted locally in `%APPDATA%\booruplane\secrets.json` via **Windows DPAPI** and strict owner-only **NTFS DACL**.
-- **Downloads, Collections & Proxy**: concurrent downloads with MD5 deduplication, local SQLite (WAL) collections and history, HTTP / HTTPS / SOCKS5 proxy routing, 4-step Onboarding modal, **RU / EN** localization, **Flat Obsidian Dark / Light / System** themes, and `Ctrl+K` Command Palette.
+- Its `BooruAdapter` core supports **Rule34.xxx** out of the box (tag search, live autocomplete with post counts, ratings, sorting, image notes, comments, and site favorites), with starter adapters in place for **Gelbooru** and **Danbooru**.
+- Virtualized `Masonry` and `Grid` feeds smoothly scroll tall comic strips on hover without losing sharpness (`strip=360`), play video previews on hover, and drop promo and AI posts via tag filters without fetching bloated HTML or JS.
+- The `booru-media://` proxy streams video over bounded HTTP `Range` requests, routes traffic through your chosen **Preferred CDN Location** (`Default`, `Central USA`, `East USA`, `West USA`, `EU`, `API-CDN`) with automatic origin fallback, checks hosts against an allowlist, keeps `?<id>` query parameters intact, and caches media on disk with LRU eviction.
+- A dedicated Tag Blacklist screen lets you filter rules and add single tags, ratings (`rating:*`), or compound `AND` groups up to the 100-rule limit. A live meter tracks capacity, single rules sync two-way with your Rule34.xxx account, and local rules keep working signed out.
+- The full-screen Lightbox pairs a borderless **VideoPlayer** (frame stepping, A-B looping, speed, and volume) with a width-adjustable vertical **Reader Mode** for comics and strips and a compact metadata sidebar.
+- An isolated WebView2 login window blocks ads, popups, and third-party domains across three layers. Once you sign in, it automatically captures `api_key`, `user_id`, and session cookies and encrypts them inside `%APPDATA%\booruplane\secrets.json` via **Windows DPAPI** with an owner-only **NTFS DACL**.
+- The concurrent downloader skips duplicates via MD5 checks, collections and view history live in WAL-mode SQLite, and the app supports HTTP / HTTPS / SOCKS5 proxies, a 4-step onboarding guide, **RU / EN** languages, **Flat Obsidian Dark / Light / System** themes, and the `Ctrl+K` Command Palette.
 
 ---
 
@@ -150,9 +150,9 @@ booruplane/
 ## Quick Start & Building from Source
 
 ### Portable Binary (Windows x64)
-1. Download the `windows-x64` archive from the [latest release](https://github.com/hiez1337/booruplane/releases/latest) and extract `booruplane.exe` into a folder of your choice.
-2. Launch `booruplane.exe` and step through the 4-step Onboarding guide (can be hidden permanently or reopened later in *Settings*).
-3. To unlock private queries, site favorites, and account blacklist synchronization, sign in via the isolated Rule34.xxx WebView2 window — credentials are encrypted locally via Windows DPAPI.
+1. Download the `windows-x64` archive from the [latest release](https://github.com/hiez1337/booruplane/releases/latest) and extract `booruplane.exe` into any folder.
+2. Launch `booruplane.exe` and walk through the 4-step onboarding guide (you can hide it permanently or reopen it later in *Settings*).
+3. To run private queries, load favorites, and sync your blacklist, sign in through the built-in Rule34.xxx window — WebView2 strips ads and saves your credentials into the DPAPI vault automatically.
 
 ### Building from Source
 Requirements on Windows: **Rust** (stable MSVC + Windows 10/11 SDK), **Node.js 22+**, **pnpm 10+**, and **Microsoft Edge WebView2**.
@@ -173,9 +173,9 @@ cargo build --release --locked --manifest-path src-tauri/Cargo.toml --features c
 
 ## Security & Privacy
 
-- **Zero Telemetry**: BooruPlane sends zero analytics, telemetry, or crash reports; settings, collections, history, and media caches remain strictly local.
-- **DPAPI + Strict DACL**: API keys, `user_id`, and session cookies are encrypted using the current Windows account via DPAPI (`%APPDATA%\booruplane\secrets.json`) with an explicit owner-only NTFS DACL.
-- **Strict Host Allowlists**: `booru-media://` validates every CDN target against an allowlist while preserving required `?<id>` query parameters, and `auth-webview` isolates logins from app capabilities and third-party popups. Full details in [SECURITY.md](SECURITY.md).
+- BooruPlane sends zero telemetry, analytics, or crash reports; settings, history, collections, and caches stay on your disk.
+- API keys, `user_id`, and cookies are encrypted under your Windows account (`%APPDATA%\booruplane\secrets.json`) via DPAPI with an owner-only NTFS DACL.
+- The `booru-media://` proxy verifies every host against an allowlist while keeping `?<id>` parameters intact, and the login window blocks third-party scripts and redirects. Full threat model details live in [SECURITY.md](SECURITY.md).
 
 ---
 
