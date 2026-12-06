@@ -277,7 +277,9 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
     '.msg-native-widget',
     '.exo-native-widget',
     'div[data-uid]',
-    'a[rel="sponsored"]'
+    'a[rel="sponsored"]',
+    '#gdprconsent',
+    '.gdprcontainer'
   ];
   const COMBINED_AD_SELECTOR = AD_SELECTORS.join(', ');
 
@@ -320,7 +322,57 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
     }
   }
 
+  function isCloudflareChallenge() {
+    if (document.querySelector('#content, #user-login, #user-index, #user-edit')) return false;
+    if (String(location.search || '').includes('__cf_chl_')) return true;
+    if (typeof window._cf_chl_opt !== 'undefined') return true;
+    const title = String(document.title || '').toLowerCase();
+    const bodyText = document.body ? String(document.body.innerText || '').toLowerCase() : '';
+    if (
+      document.querySelector(
+        '#challenge-running, #challenge-stage, #challenge-form, #challenge-body-text, #challenge-error-text'
+      )
+    ) {
+      return true;
+    }
+    return (
+      title.includes('just a moment') ||
+      title.includes('один момент') ||
+      title.includes('attention required') ||
+      bodyText.includes('checking if the site connection is secure') ||
+      bodyText.includes('verify you are human') ||
+      bodyText.includes('подтвердите, что вы человек')
+    );
+  }
+
+  function injectTitlebarCss() {
+    if (document.getElementById('booruplane-titlebar-css')) return;
+    const target = document.head || document.documentElement;
+    if (!target) return;
+    const style = document.createElement('style');
+    style.id = 'booruplane-titlebar-css';
+    style.textContent =
+      '* { scrollbar-width: thin !important; scrollbar-color: rgba(161,161,170,0.28) transparent !important; }' +
+      '#booruplane-titlebar { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647; height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 0 12px; background: #0f0f12; color: #ededf0; border-bottom: 1px solid rgba(255,255,255,0.055); font-family: "Inter", "Segoe UI", system-ui, sans-serif; font-size: 12.5px; box-sizing: border-box; user-select: none; -webkit-user-select: none; }' +
+      '#booruplane-titlebar .bp-tb-drag { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; height: 100%; cursor: default; }' +
+      '#booruplane-titlebar .bp-tb-icon { width: 20px; height: 20px; border-radius: 6px; flex-shrink: 0; display: block; pointer-events: none; }' +
+      '#booruplane-titlebar .bp-tb-title { font-weight: 600; color: #ededf0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.01em; pointer-events: none; }' +
+      '#booruplane-titlebar .bp-tb-badge { font-size: 10.5px; font-weight: 500; color: #a1a1aa; background: #17171b; border: 1px solid rgba(255,255,255,0.07); border-radius: 6px; padding: 1px 6px; white-space: nowrap; pointer-events: none; }' +
+      '#booruplane-titlebar .bp-tb-controls { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }' +
+      '#booruplane-titlebar .bp-tb-btn { width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; background: transparent; color: #a1a1aa; border: 0; border-radius: 8px; padding: 0; cursor: pointer; transition: background 0.12s, color 0.12s; }' +
+      '#booruplane-titlebar .bp-tb-btn:hover { background: #17171b; color: #ededf0; }' +
+      '#booruplane-titlebar .bp-tb-btn.bp-tb-close:hover { background: rgba(248,113,113,0.2); color: #f87171; }' +
+      '#booruplane-titlebar .bp-tb-btn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }';
+    target.appendChild(style);
+  }
+
   function injectAdblockCss() {
+    injectTitlebarCss();
+    if (isCloudflareChallenge()) {
+      const existing = document.getElementById('booruplane-adblock-css');
+      if (existing) existing.remove();
+      return;
+    }
     if (document.getElementById('booruplane-adblock-css')) return;
     const target = document.head || document.documentElement;
     if (!target) return;
@@ -330,15 +382,23 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
       // Layer-2 ad hiding (Cloudflare Turnstile iframes explicitly exempted)
       COMBINED_AD_SELECTOR +
       ', iframe:not([src*="challenges.cloudflare.com"]):not([id^="cf-chl-widget"]):not([title*="Cloudflare" i]):not(.cf-turnstile iframe) { display: none !important; visibility: hidden !important; pointer-events: none !important; width: 0 !important; height: 0 !important; }' +
-      // Hide green Rule34 chrome, navbar, mascot banner, mobile menus
-      '#header, ul#navbar, ul#subnavbar, #rmainmenu, #rnomenu1, #rsubmenu, #rnomenu2, #rlmainmenu, #rlnomenu1, #rlsubmenu, #rlnomenu2, #long-notice, #user-index > h1, .bp-hidden-item { display: none !important; }' +
-      // BooruPlane Obsidian Dark skin
-      'html, body { background: #040405 !important; color: #ededf0 !important; font-family: "Inter", "Segoe UI", system-ui, sans-serif !important; font-size: 13px !important; line-height: 1.5 !important; margin: 0 !important; padding: 54px 0 32px 0 !important; min-height: 100vh !important; box-sizing: border-box !important; color-scheme: dark !important; }' +
+      // Hide green Rule34 chrome, navbar, mascot banner, GDPR overlay, mobile menus
+      '#header, ul#navbar, ul#subnavbar, #rmainmenu, #rnomenu1, #rsubmenu, #rnomenu2, #rlmainmenu, #rlnomenu1, #rlsubmenu, #rlnomenu2, #long-notice, #user-index > h1, #gdprconsent, .gdprcontainer, .bp-hidden-item { display: none !important; }' +
+      // BooruPlane Obsidian Dark skin (scroll container starts below 80px titlebar + helper bar)
+      // Use ::-webkit-scrollbar ONLY (without scrollbar-width/scrollbar-color, which disables ::-webkit-scrollbar in Chromium and restores Windows arrow buttons)
+      'html { background: #040405 !important; height: 100% !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; color-scheme: dark !important; }' +
+      'body { position: fixed !important; top: 80px !important; left: 0 !important; right: 0 !important; bottom: 0 !important; overflow-y: auto !important; overflow-x: hidden !important; background: #040405 !important; color: #ededf0 !important; font-family: "Inter", "Segoe UI", system-ui, sans-serif !important; font-size: 13px !important; line-height: 1.5 !important; margin: 0 !important; padding: 8px 0 20px 0 !important; box-sizing: border-box !important; color-scheme: dark !important; scrollbar-width: auto !important; scrollbar-color: auto !important; }' +
+      'body::-webkit-scrollbar, *::-webkit-scrollbar { width: 8px !important; height: 8px !important; background: transparent !important; }' +
+      'body::-webkit-scrollbar-track, *::-webkit-scrollbar-track { background: transparent !important; }' +
+      'body::-webkit-scrollbar-thumb, *::-webkit-scrollbar-thumb { background: rgba(161,161,170,0.26) !important; border-radius: 9999px !important; border: 2px solid transparent !important; background-clip: content-box !important; }' +
+      'body::-webkit-scrollbar-thumb:hover, *::-webkit-scrollbar-thumb:hover { background: rgba(161,161,170,0.44) !important; border: 2px solid transparent !important; background-clip: content-box !important; }' +
+      'body::-webkit-scrollbar-button, *::-webkit-scrollbar-button { display: none !important; width: 0 !important; height: 0 !important; }' +
+      'body::-webkit-scrollbar-corner, *::-webkit-scrollbar-corner { background: transparent !important; }' +
       'a { color: #ededf0 !important; text-decoration: none !important; }' +
       'a:hover { color: #ffffff !important; }' +
-      '#content { max-width: 780px !important; margin: 18px auto !important; padding: 0 20px !important; background: transparent !important; border: 0 !important; float: none !important; width: auto !important; }' +
-      // Top BooruPlane control bar (non-clipping responsive flex)
-      '#booruplane-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647; height: 46px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 14px; background: #0f0f12; color: #ededf0; border-bottom: 1px solid rgba(255,255,255,0.08); font-family: "Inter", "Segoe UI", system-ui, sans-serif; font-size: 12.5px; box-sizing: border-box; }' +
+      '#content { max-width: 780px !important; margin: 8px auto !important; padding: 0 20px !important; background: transparent !important; border: 0 !important; float: none !important; width: auto !important; }' +
+      // Row 2 BooruPlane auth control bar (under 38px custom titlebar)
+      '#booruplane-bar { position: fixed; top: 38px; left: 0; right: 0; z-index: 2147483646; height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 14px; background: #08080a; color: #ededf0; border-bottom: 1px solid rgba(255,255,255,0.06); font-family: "Inter", "Segoe UI", system-ui, sans-serif; font-size: 12.5px; box-sizing: border-box; }' +
       '#booruplane-bar .bp-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; overflow: hidden; }' +
       '#booruplane-bar .bp-brand { font-weight: 600; color: #ededf0; white-space: nowrap; flex-shrink: 0; }' +
       '#booruplane-bar .bp-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #a1a1aa; }' +
@@ -347,12 +407,28 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
       '#booruplane-bar button:hover { background: #27272e; }' +
       '#booruplane-bar button.bp-btn-primary { background: #e4e4e9; color: #070709; border-color: transparent; font-weight: 600; }' +
       '#booruplane-bar button.bp-btn-primary:hover { opacity: 0.9; }' +
+      '#booruplane-bar button.bp-btn-active { border-color: rgba(255,255,255,0.28); background: #222229; }' +
       '#booruplane-bar button.bp-btn-danger:hover { background: rgba(248,113,113,0.18); color: #f87171; border-color: rgba(248,113,113,0.35); }' +
       '#booruplane-bar .bp-ok { color: #34d399 !important; font-weight: 600; }' +
       '#booruplane-bar .bp-warn { color: #fbbf24 !important; font-weight: 600; }' +
-      // Account Home (#user-index) & Login card
-      '#user-index, #user-edit, #content > form, #content > div.bp-auth-card { background: #0f0f12 !important; border: 1px solid rgba(255,255,255,0.08) !important; border-radius: 18px !important; padding: 22px 24px !important; }' +
+      // Account Home (#user-index) & Login card (#user-login)
+      '#user-index, #user-edit, #user-login, #content > form, #content > div.bp-auth-card, .bp-rate-card { background: #0f0f12 !important; border: 1px solid rgba(255,255,255,0.08) !important; border-radius: 18px !important; padding: 22px 24px !important; }' +
       '#user-index { max-width: 540px !important; margin: 12px auto !important; }' +
+      '#user-login { max-width: 440px !important; margin: 16px auto !important; }' +
+      '#user-login h4 { font-size: 16px !important; font-weight: 600 !important; margin: 0 0 4px 0 !important; color: #ededf0 !important; }' +
+      '#user-login > p { font-size: 12.5px !important; color: #a1a1aa !important; margin: 0 0 14px 0 !important; }' +
+      '#user-login table { width: 100% !important; border-collapse: separate !important; border-spacing: 0 10px !important; background: transparent !important; }' +
+      '#user-login tr, #user-login td { border: 0 !important; background: transparent !important; color: #ededf0 !important; padding: 2px 0 !important; font-size: 12.5px !important; }' +
+      '#user-login input[type="text"], #user-login input[type="password"] { width: 100% !important; margin-top: 5px !important; }' +
+      '#user-login input[type="submit"] { width: 100% !important; margin-top: 4px !important; }' +
+      '#user-login a { color: #a1a1aa !important; font-size: 12px !important; }' +
+      '#user-login a:hover { color: #ffffff !important; }' +
+      '.bp-anon-banner { background: rgba(251,191,36,0.09); border: 1px solid rgba(251,191,36,0.35); border-radius: 13px; padding: 12px 14px; margin: 0 0 14px 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #fbbf24; font-size: 12.5px; }' +
+      '.bp-anon-banner button { background: #e4e4e9; color: #070709; border: 0; border-radius: 10px; padding: 7px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; flex-shrink: 0; }' +
+      '.bp-anon-banner button:hover { opacity: 0.9; }' +
+      '.bp-rate-card { max-width: 500px; margin: 20px auto; text-align: center; }' +
+      '.bp-rate-card h3 { margin: 0 0 6px 0; font-size: 16px; color: #fbbf24; }' +
+      '.bp-rate-card p { margin: 0 0 14px 0; font-size: 12.5px; color: #a1a1aa; }' +
       '#user-index .bp-home-title { font-size: 16px; font-weight: 600; margin: 0 0 4px 0; color: #ededf0; }' +
       '#user-index .bp-home-sub { font-size: 12.5px; color: #a1a1aa; margin: 0 0 18px 0; }' +
       '#user-index h4 { margin: 0 !important; }' +
@@ -391,7 +467,7 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
   }
 
   function scrubElement(el) {
-    if (!el || el.nodeType !== 1 || el.id === 'booruplane-bar') return false;
+    if (!el || el.nodeType !== 1 || el.id === 'booruplane-bar' || el.id === 'booruplane-titlebar') return false;
     if (el.tagName === 'SCRIPT') {
       if (isBlockedUrl(el.getAttribute('src'))) {
         el.remove();
@@ -413,12 +489,13 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
   }
 
   function scrubAds(root) {
+    if (isCloudflareChallenge()) return;
     if (root && root.nodeType === 1 && scrubElement(root)) {
       return;
     }
     const scope = root && root.querySelectorAll ? root : document;
     scope.querySelectorAll(COMBINED_AD_SELECTOR).forEach((el) => {
-      if (el.id !== 'booruplane-bar') el.remove();
+      if (el.id !== 'booruplane-bar' && el.id !== 'booruplane-titlebar') el.remove();
     });
     scope.querySelectorAll('iframe').forEach(maybeRemoveIframe);
     scope.querySelectorAll('script[src]').forEach((el) => {
@@ -439,6 +516,10 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
   let extractedOnce = false;
 
   function submitRealLogout() {
+    try {
+      sessionStorage.setItem('bp_explicit_logout', '1');
+      sessionStorage.removeItem('bp_synced_home');
+    } catch (_) {}
     const existingForm = document.querySelector('form[action*="code=01"]');
     if (existingForm) {
       existingForm.submit();
@@ -451,13 +532,121 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
     form.submit();
   }
 
-  function renderHelperBar(statusText, statusClass) {
+  function makeSvgEl(tag, attrs) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      el.setAttribute(k, String(v));
+    }
+    return el;
+  }
+
+  function renderCustomTitlebar() {
+    if (!isRule34Site) return;
+    const hostEl = document.body || document.documentElement;
+    if (!hostEl) return;
+    injectTitlebarCss();
+
+    let tb = document.getElementById('booruplane-titlebar');
+    if (tb) {
+      if (document.body && tb.parentElement !== document.body) {
+        document.body.prepend(tb);
+      }
+      return;
+    }
+
+    tb = document.createElement('div');
+    tb.id = 'booruplane-titlebar';
+
+    const dragArea = document.createElement('div');
+    dragArea.className = 'bp-tb-drag';
+    dragArea.addEventListener('mousedown', function (e) {
+      if (e.button === 0) {
+        e.preventDefault();
+        sendBridge('win-drag');
+      }
+    });
+    dragArea.addEventListener('dblclick', function (e) {
+      e.preventDefault();
+      sendBridge('win-toggle-max');
+    });
+
+    const logoSvg = makeSvgEl('svg', { viewBox: '0 0 24 24', class: 'bp-tb-icon', 'aria-hidden': 'true' });
+    logoSvg.appendChild(makeSvgEl('rect', { x: 0, y: 0, width: 24, height: 24, rx: 6, fill: '#141419', stroke: 'rgba(255,255,255,0.12)', 'stroke-width': 1 }));
+    logoSvg.appendChild(makeSvgEl('rect', { x: 5, y: 5, width: 6, height: 8, rx: 1, fill: '#ededf0' }));
+    logoSvg.appendChild(makeSvgEl('rect', { x: 13, y: 5, width: 6, height: 5, rx: 1, fill: '#71717a' }));
+    logoSvg.appendChild(makeSvgEl('rect', { x: 5, y: 15, width: 6, height: 4, rx: 1, fill: '#71717a' }));
+    logoSvg.appendChild(makeSvgEl('rect', { x: 13, y: 12, width: 6, height: 7, rx: 1, fill: '#ededf0' }));
+
+    const titleText = document.createElement('span');
+    titleText.className = 'bp-tb-title';
+    titleText.textContent = 'BooruPlane';
+
+    const badge = document.createElement('span');
+    badge.className = 'bp-tb-badge';
+    badge.textContent = 'Rule34.xxx · Изолированный вход';
+
+    dragArea.appendChild(logoSvg);
+    dragArea.appendChild(titleText);
+    dragArea.appendChild(badge);
+
+    const controls = document.createElement('div');
+    controls.className = 'bp-tb-controls';
+
+    const mkCtrl = (cls, label, drawFn, action) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'bp-tb-btn ' + cls;
+      btn.title = label;
+      btn.setAttribute('aria-label', label);
+      const svg = makeSvgEl('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+      drawFn(svg);
+      btn.appendChild(svg);
+      btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        sendBridge(action);
+      });
+      return btn;
+    };
+
+    const btnMin = mkCtrl('', 'Свернуть', (s) => {
+      s.appendChild(makeSvgEl('line', { x1: 5, y1: 12, x2: 19, y2: 12 }));
+    }, 'win-min');
+
+    const btnMax = mkCtrl('', 'Развернуть', (s) => {
+      s.appendChild(makeSvgEl('rect', { x: 4, y: 4, width: 16, height: 16, rx: 2 }));
+    }, 'win-toggle-max');
+
+    const btnClose = mkCtrl('bp-tb-close', 'Закрыть', (s) => {
+      s.appendChild(makeSvgEl('line', { x1: 6, y1: 6, x2: 18, y2: 18 }));
+      s.appendChild(makeSvgEl('line', { x1: 18, y1: 6, x2: 6, y2: 18 }));
+    }, 'win-close');
+
+    controls.appendChild(btnMin);
+    controls.appendChild(btnMax);
+    controls.appendChild(btnClose);
+
+    tb.appendChild(dragArea);
+    tb.appendChild(controls);
+    hostEl.prepend(tb);
+  }
+
+  function renderHelperBar(statusText, statusClass, opts) {
+    renderCustomTitlebar();
     if (!document.body || !isRule34Site) return;
+    const isLoggedIn = !opts || opts.isLoggedIn !== false;
+    const activeTab = opts && opts.activeTab ? opts.activeTab : '';
+
     let bar = document.getElementById('booruplane-bar');
     if (!bar) {
       bar = document.createElement('div');
       bar.id = 'booruplane-bar';
-      document.body.prepend(bar);
+      const tb = document.getElementById('booruplane-titlebar');
+      if (tb && tb.nextSibling) {
+        document.body.insertBefore(bar, tb.nextSibling);
+      } else {
+        document.body.appendChild(bar);
+      }
     }
     bar.replaceChildren();
 
@@ -465,7 +654,7 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
     left.className = 'bp-left';
     const title = document.createElement('span');
     title.className = 'bp-brand';
-    title.textContent = 'BooruPlane ·';
+    title.textContent = 'Статус:';
     const msg = document.createElement('span');
     msg.className = 'bp-msg ' + (statusClass || '');
     msg.textContent = statusText;
@@ -476,8 +665,21 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
     const right = document.createElement('div');
     right.className = 'bp-right';
 
+    if (!isLoggedIn) {
+      const btnLogin = document.createElement('button');
+      btnLogin.type = 'button';
+      if (activeTab === 'login') btnLogin.className = 'bp-btn-active';
+      else btnLogin.className = 'bp-btn-primary';
+      btnLogin.textContent = 'Войти';
+      btnLogin.onclick = function () {
+        window.location.href = 'https://rule34.xxx/index.php?page=account&s=login&code=00';
+      };
+      right.appendChild(btnLogin);
+    }
+
     const btnHome = document.createElement('button');
     btnHome.type = 'button';
+    if (activeTab === 'home') btnHome.className = 'bp-btn-active';
     btnHome.textContent = 'Аккаунт';
     btnHome.onclick = function () {
       window.location.href = 'https://rule34.xxx/index.php?page=account&s=home';
@@ -485,55 +687,100 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
 
     const btnOptions = document.createElement('button');
     btnOptions.type = 'button';
-    btnOptions.className = 'bp-btn-primary';
+    if (activeTab === 'options') btnOptions.className = 'bp-btn-active';
+    else if (isLoggedIn) btnOptions.className = 'bp-btn-primary';
     btnOptions.textContent = 'API-ключ';
     btnOptions.onclick = function () {
       window.location.href = 'https://rule34.xxx/index.php?page=account&s=options';
     };
 
-    const btnSync = document.createElement('button');
-    btnSync.type = 'button';
-    btnSync.textContent = 'Cookies';
-    btnSync.onclick = function () {
-      sendBridge('sync-cookies');
-      msg.className = 'bp-msg bp-ok';
-      msg.textContent = 'Cookies синхронизированы с BooruPlane.';
-    };
-
-    const btnLogout = document.createElement('button');
-    btnLogout.type = 'button';
-    btnLogout.className = 'bp-btn-danger';
-    btnLogout.textContent = 'Выйти';
-    btnLogout.onclick = submitRealLogout;
-
     right.appendChild(btnHome);
     right.appendChild(btnOptions);
-    right.appendChild(btnSync);
-    right.appendChild(btnLogout);
+
+    if (isLoggedIn) {
+      const btnSync = document.createElement('button');
+      btnSync.type = 'button';
+      btnSync.textContent = 'Cookies';
+      btnSync.onclick = function () {
+        sendBridge('sync-cookies');
+        msg.className = 'bp-msg bp-ok';
+        msg.textContent = 'Cookies синхронизированы с BooruPlane.';
+      };
+      right.appendChild(btnSync);
+
+      const btnLogout = document.createElement('button');
+      btnLogout.type = 'button';
+      btnLogout.className = 'bp-btn-danger';
+      btnLogout.textContent = 'Выйти';
+      btnLogout.onclick = submitRealLogout;
+      right.appendChild(btnLogout);
+    }
+
     bar.appendChild(left);
     bar.appendChild(right);
   }
 
-  function skinAccountHome() {
+  function skinAccountLogin() {
+    const loginRoot = document.getElementById('user-login');
+    if (!loginRoot || loginRoot.dataset.bpSkinned === '1') return;
+    loginRoot.dataset.bpSkinned = '1';
+
+    const title = loginRoot.querySelector('h4');
+    if (title) title.textContent = 'Вход в аккаунт Rule34.xxx';
+    const desc = loginRoot.querySelector(':scope > p');
+    if (desc) {
+      desc.textContent = 'Введите логин и пароль от Rule34.xxx и при необходимости пройдите проверку Cloudflare Turnstile.';
+    }
+
+    // Clean up boilerplate "You appear to be blocking ads..." fallback text without touching Turnstile nodes
+    const captchaEl = loginRoot.querySelector('.cf-turnstile');
+    const captchaCell = captchaEl ? captchaEl.closest('td') : null;
+    if (captchaCell) {
+      for (const node of Array.from(captchaCell.childNodes)) {
+        if (node.nodeType === 3 && /blocking ads|adblocker|whitelisting/i.test(node.textContent || '')) {
+          node.textContent = '';
+        }
+      }
+      captchaCell.querySelectorAll('br').forEach((br) => {
+        const nextTxt = br.nextSibling && br.nextSibling.nodeType === 3 ? String(br.nextSibling.textContent || '').trim() : '';
+        if (!nextTxt && br.previousElementSibling && br.previousElementSibling.tagName === 'INPUT') {
+          br.remove();
+        }
+      });
+    }
+  }
+
+  function skinAccountHome(isLoggedIn) {
     const root = document.getElementById('user-index');
     if (!root || root.dataset.bpSkinned === '1') return;
     root.dataset.bpSkinned = '1';
 
-    const keepPatterns = [
-      { match: 's=options', title: 'API-ключ и настройки аккаунта', desc: 'Получить или обновить API Access Credentials и параметры аккаунта Rule34.xxx', primary: true },
-      { match: 's=change_password', title: 'Смена пароля', desc: 'Изменить пароль от аккаунта Rule34.xxx', primary: false },
-      { match: 's=security', title: 'Двухфакторная защита (2FA)', desc: 'Настройка TOTP-кодов для защиты аккаунта', primary: false },
-      { match: 's=change_email', title: 'Смена E-Mail', desc: 'Обновить привязанный адрес электронной почты', primary: false }
-    ];
-
     const header = document.createElement('div');
-    header.innerHTML = '';
     const h = document.createElement('div');
     h.className = 'bp-home-title';
-    h.textContent = 'Аккаунт Rule34.xxx';
     const sub = document.createElement('div');
     sub.className = 'bp-home-sub';
-    sub.textContent = 'Вы вошли в аккаунт. Откройте «API-ключ и настройки аккаунта», чтобы ключи подтянулись сами.';
+
+    const keepPatterns = isLoggedIn
+      ? [
+          { match: 's=options', title: 'API-ключ и настройки аккаунта', desc: 'Получить или обновить API Access Credentials и параметры аккаунта Rule34.xxx', primary: true },
+          { match: 's=change_password', title: 'Смена пароля', desc: 'Изменить пароль от аккаунта Rule34.xxx', primary: false },
+          { match: 's=security', title: 'Двухфакторная защита (2FA)', desc: 'Настройка TOTP-кодов для защиты аккаунта', primary: false },
+          { match: 's=change_email', title: 'Смена E-Mail', desc: 'Обновить привязанный адрес электронной почты', primary: false }
+        ]
+      : [
+          { match: 's=login', title: 'Войти в аккаунт Rule34.xxx', desc: 'Открыть форму логина, пароля и проверки Cloudflare Turnstile', primary: true },
+          { match: 's=reg', title: 'Регистрация аккаунта', desc: 'Создать новый аккаунт на Rule34.xxx (без подтверждения e-mail)', primary: false },
+          { match: 's=options', title: 'Локальные настройки сайта', desc: 'Опции отображения (API-ключ доступен только после входа)', primary: false }
+        ];
+
+    if (isLoggedIn) {
+      h.textContent = 'Аккаунт Rule34.xxx';
+      sub.textContent = 'Вы вошли в аккаунт. Откройте «API-ключ и настройки аккаунта», чтобы ключи подтянулись сами.';
+    } else {
+      h.textContent = 'Вы не вошли в аккаунт';
+      sub.textContent = 'Чтобы получить или сгенерировать API-ключ и синхронизировать cookies, сначала войдите в аккаунт.';
+    }
     header.appendChild(h);
     header.appendChild(sub);
 
@@ -552,6 +799,12 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
         card.className = 'bp-home-card bp-home-logout';
         const btn = el.querySelector('button[type="submit"], input[type="submit"]');
         if (btn && btn.tagName === 'BUTTON') btn.textContent = 'Выйти из аккаунта';
+        el.addEventListener('submit', function () {
+          try {
+            sessionStorage.setItem('bp_explicit_logout', '1');
+            sessionStorage.removeItem('bp_synced_home');
+          } catch (_) {}
+        });
         card.appendChild(el);
         const p = document.createElement('p');
         p.textContent = 'Выйти из этого аккаунта и войти под другим';
@@ -566,6 +819,9 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
         const href = a ? String(a.getAttribute('href') || '') : '';
         const spec = keepPatterns.find((k) => href.includes(k.match));
         if (spec && a) {
+          if (!isLoggedIn && spec.match === 's=login' && !href.includes('code=')) {
+            a.setAttribute('href', 'https://rule34.xxx/index.php?page=account&s=login&code=00');
+          }
           const card = document.createElement('div');
           card.className = 'bp-home-card' + (spec.primary ? ' bp-home-primary' : '');
           a.textContent = spec.title;
@@ -582,7 +838,7 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
         continue;
       }
 
-      if (el.tagName === 'H1' || el.tagName === 'P') {
+      if (el.tagName === 'H1' || el.tagName === 'H2' || el.tagName === 'P') {
         el.classList.add('bp-hidden-item');
       }
     }
@@ -594,13 +850,29 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
     root.prepend(header);
   }
 
-  function skinAccountOptions(hasKey, hasUid) {
+  function skinAccountOptions(hasKey, hasRealUid, isLoggedInOptions) {
     const editRoot = document.getElementById('user-edit');
     if (!editRoot || editRoot.dataset.bpSkinned === '1') return;
     const table = editRoot.querySelector('table.form, table.highlightable');
     const tbody = table ? table.querySelector('tbody') : null;
     if (!table || !tbody) return;
     editRoot.dataset.bpSkinned = '1';
+
+    if (!isLoggedInOptions) {
+      const banner = document.createElement('div');
+      banner.className = 'bp-anon-banner';
+      const txt = document.createElement('span');
+      txt.textContent = 'Вы не вошли в аккаунт (показан гостевой user_id=2). Войдите, чтобы создать или просмотреть API-ключ.';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Войти в аккаунт';
+      btn.onclick = function () {
+        window.location.href = 'https://rule34.xxx/index.php?page=account&s=login&code=00';
+      };
+      banner.appendChild(txt);
+      banner.appendChild(btn);
+      editRoot.prepend(banner);
+    }
 
     const rows = Array.from(tbody.querySelectorAll(':scope > tr'));
     let apiRow = null;
@@ -618,7 +890,7 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
 
     if (apiRow) {
       apiRow.classList.add('bp-api-row');
-      if (!hasKey || !hasUid) apiRow.classList.add('bp-api-missing');
+      if (!isLoggedInOptions || !hasKey || !hasRealUid) apiRow.classList.add('bp-api-missing');
       tbody.prepend(apiRow);
     }
 
@@ -651,45 +923,99 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
     }
   }
 
+  function flushExplicitLogout() {
+    try {
+      if (sessionStorage.getItem('bp_explicit_logout') === '1') {
+        sessionStorage.removeItem('bp_explicit_logout');
+        sendBridge('logged-out?explicit=1');
+      }
+    } catch (_) {}
+  }
+
   function inspectOptionsPage() {
     if (!isRule34Site) return;
+    renderCustomTitlebar();
+    if (isCloudflareChallenge()) {
+      renderHelperBar('Пройдите проверку Cloudflare...', 'bp-warn', { isLoggedIn: false });
+      return;
+    }
+
+    const bodyText = document.body ? String(document.body.innerText || '') : '';
+    if (/429\s+rate\s+limiting/i.test(bodyText)) {
+      renderHelperBar('Rule34 временно ограничил запросы (429). Подождите 3–5 сек.', 'bp-warn', { isLoggedIn: false });
+      return;
+    }
+
     const params = new URLSearchParams(location.search);
     const page = params.get('page');
     const sub = params.get('s');
+    const code = params.get('code');
 
-    // Rule34 returns an empty white <body></body> on s=login when the WebView2 profile is already logged in.
+    // Rule34 returns an empty white <body></body> on `s=login` without `&code=00` both when logged in and logged out.
+    // The real endpoint `s=login&code=00` renders the login form when logged out and redirects to `s=home` when logged in.
     if (page === 'account' && sub === 'login') {
-      const hasForm = Boolean(document.querySelector('form'));
+      const hasLoginForm = Boolean(
+        document.querySelector('#user-login form, form input[name="user"], form input[name="pass"]')
+      );
       const nonBarText = Array.from(document.body ? document.body.children : [])
-        .filter((el) => el.id !== 'booruplane-bar')
+        .filter((el) => el.id !== 'booruplane-bar' && el.id !== 'booruplane-titlebar')
         .map((el) => String(el.textContent || '').trim())
         .join('');
-      if (!hasForm && nonBarText.length < 16) {
-        renderHelperBar('Вы уже вошли в аккаунт. Переходим в настройки...', 'bp-ok');
-        window.location.replace('https://rule34.xxx/index.php?page=account&s=home');
+      if (!hasLoginForm && nonBarText.length < 16) {
+        if (code !== '00') {
+          renderHelperBar('Открываем форму входа Rule34.xxx...', '', { isLoggedIn: false, activeTab: 'login' });
+          window.location.replace('https://rule34.xxx/index.php?page=account&s=login&code=00');
+          return;
+        }
+        renderHelperBar('Страница входа пуста — нажмите «Аккаунт» или «Войти».', 'bp-warn', { isLoggedIn: false, activeTab: 'login' });
         return;
       }
-      renderHelperBar('Введите логин и пароль (и при необходимости пройдите Turnstile).', '');
+      flushExplicitLogout();
+      skinAccountLogin();
+      renderHelperBar('Введите логин и пароль (и пройдите проверку Turnstile).', '', { isLoggedIn: false, activeTab: 'login' });
       return;
     }
 
     if (page === 'account' && sub === 'home') {
-      skinAccountHome();
-      renderHelperBar('Сессия активна. Нажмите «API-ключ», чтобы ключи подтянулись сами, или закройте окно.', 'bp-ok');
+      const hasLogoutForm = Boolean(document.querySelector('form[action*="code=01"]'));
+      const hasLoginLink = Boolean(document.querySelector('#user-index a[href*="s=login"]'));
+      const isLoggedIn = hasLogoutForm && !hasLoginLink;
+      skinAccountHome(isLoggedIn);
+      if (isLoggedIn) {
+        renderHelperBar('Сессия активна — откройте «API-ключ» для захвата.', 'bp-ok', { isLoggedIn: true, activeTab: 'home' });
+        try {
+          sessionStorage.removeItem('bp_explicit_logout');
+          if (sessionStorage.getItem('bp_synced_home') !== '1') {
+            sessionStorage.setItem('bp_synced_home', '1');
+            sendBridge('sync-cookies-quiet');
+          }
+        } catch (_) {}
+      } else {
+        renderHelperBar('Вы не вошли в аккаунт. Нажмите «Войти».', 'bp-warn', { isLoggedIn: false, activeTab: 'home' });
+        flushExplicitLogout();
+      }
       return;
     }
 
     if (page === 'favorites' && sub === 'view') {
-      renderHelperBar('Проверка Cloudflare пройдена! Закройте окно, и избранное обновится само.', 'bp-ok');
+      renderHelperBar('Проверка Cloudflare пройдена — закройте окно.', 'bp-ok', { isLoggedIn: true });
       sendBridge('sync-cookies');
       return;
     }
 
     const isOptions = page === 'account' && sub === 'options';
     if (!isOptions) {
+      const hasLoggedOutNav = Boolean(document.querySelector('#navbar a[href*="s=login"], #subnavbar a[href*="s=login"]'));
+      const hasLoggedInNav = Boolean(document.querySelector('form[action*="code=01"], a[href*="code=01"], #subnavbar a[href*="s=home"]')) && !hasLoggedOutNav;
+      if (!hasLoggedInNav) {
+        flushExplicitLogout();
+      }
       renderHelperBar(
-        'Войдите в аккаунт или пройдите проверку Cloudflare, затем откройте «API-ключ».',
-        ''
+        hasLoggedInNav
+          ? 'Сессия активна — откройте «API-ключ» для захвата.'
+          : 'Войдите в аккаунт или пройдите Cloudflare.',
+        hasLoggedInNav ? 'bp-ok' : '',
+        { isLoggedIn: hasLoggedInNav }
       );
       return;
     }
@@ -699,34 +1025,51 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
     const rawVal = textarea ? String(textarea.value || '').trim() : '';
 
     const keyMatch = rawVal.match(/api_key=([^&\s]+)/i);
-    const uidMatch = rawVal.match(/user_id=([^&\s]+)/i);
+    const uidMatch = rawVal.match(/user_id=(\d+)/i);
+    const uidVal = uidMatch ? uidMatch[1] : '';
     const hasKey = Boolean(keyMatch && keyMatch[1] && keyMatch[1].trim().length > 0);
-    const hasUid = Boolean(uidMatch && uidMatch[1] && uidMatch[1].trim().length > 0);
+    const isGuestUid = !uidVal || uidVal === '2' || uidVal === '0';
+    const hasRealUid = Boolean(uidVal && !isGuestUid);
+    const apiRowText = genInput && genInput.closest('tr') ? String(genInput.closest('tr').textContent || '') : '';
+    const hasEmptyRateLimit = /limit of\s+requests every\s+second/i.test(apiRowText);
+    const isLoggedInOptions = hasKey || (hasRealUid && !hasEmptyRateLimit);
 
-    skinAccountOptions(hasKey, hasUid);
+    skinAccountOptions(hasKey, hasRealUid, isLoggedInOptions);
 
-    if (hasKey && hasUid) {
-      renderHelperBar('API-ключ и cookies сохранены в BooruPlane! Окно можно закрыть.', 'bp-ok');
+    if (!isLoggedInOptions) {
+      renderHelperBar('Вы не вошли в аккаунт (гость). Нажмите «Войти».', 'bp-warn', { isLoggedIn: false, activeTab: 'options' });
+      flushExplicitLogout();
+    } else if (hasKey && hasRealUid) {
+      renderHelperBar('API-ключ и cookies сохранены! Окно можно закрыть.', 'bp-ok', { isLoggedIn: true, activeTab: 'options' });
       if (!extractedOnce) {
         extractedOnce = true;
         sendBridge('extract?raw=' + encodeURIComponent(rawVal));
       }
     } else if (genInput) {
       renderHelperBar(
-        'Ключ ещё не создан: поставьте галочку «Generate New Key?» и нажмите «Save».',
-        'bp-warn'
+        'Ключ не создан: отметьте «Generate New Key?» и нажмите «Save».',
+        'bp-warn',
+        { isLoggedIn: true, activeTab: 'options' }
       );
+      if (hasRealUid && !extractedOnce) {
+        extractedOnce = true;
+        sendBridge('extract?raw=' + encodeURIComponent(rawVal));
+      }
     } else {
-      renderHelperBar('Войдите в аккаунт на Rule34.xxx, чтобы увидеть секцию API Access Credentials.', 'bp-warn');
+      renderHelperBar('Войдите в аккаунт на Rule34.xxx для доступа к API-ключу.', 'bp-warn', { isLoggedIn: false, activeTab: 'options' });
     }
   }
 
-  // Inject obsidian dark CSS immediately at document_start to eliminate lime-green flash
+  // Inject obsidian dark CSS & custom titlebar immediately at document_start
   injectAdblockCss();
+  renderCustomTitlebar();
 
   function boot() {
     injectAdblockCss();
-    scrubAds(document);
+    renderCustomTitlebar();
+    if (!isCloudflareChallenge()) {
+      scrubAds(document);
+    }
     inspectOptionsPage();
   }
 
@@ -737,6 +1080,12 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
   }
 
   const obs = new MutationObserver((mutations) => {
+    renderCustomTitlebar();
+    if (isCloudflareChallenge()) {
+      const existing = document.getElementById('booruplane-adblock-css');
+      if (existing) existing.remove();
+      return;
+    }
     injectAdblockCss();
     for (const m of mutations) {
       for (const node of m.addedNodes) {
@@ -779,13 +1128,19 @@ pub const RULE34_SESSION_WORKER_INIT_SCRIPT: &str = r#"(function () {
   }
 
   function isCloudflarePage() {
+    if (document.querySelector('#content, #user-login, #user-index, #user-edit')) return false;
+    if (String(location.search || '').includes('__cf_chl_')) return true;
+    if (typeof window._cf_chl_opt !== 'undefined') return true;
     const title = String(document.title || '').toLowerCase();
     const bodyText = document.body ? String(document.body.innerText || '').toLowerCase() : '';
     return (
       title.includes('just a moment') ||
+      title.includes('один момент') ||
+      title.includes('attention required') ||
       bodyText.includes('verify you are human') ||
+      bodyText.includes('подтвердите, что вы человек') ||
       bodyText.includes('checking if the site connection is secure') ||
-      Boolean(document.querySelector('.cf-turnstile, #challenge-running, #challenge-stage'))
+      Boolean(document.querySelector('.cf-turnstile, #challenge-running, #challenge-stage, #challenge-form'))
     );
   }
 
@@ -856,6 +1211,17 @@ pub const RULE34_SESSION_WORKER_INIT_SCRIPT: &str = r#"(function () {
       const form = document.querySelector('#user-edit form');
       const tagsEl = document.querySelector('#tags, textarea[name="tags"]');
       const hasCsrf = Boolean(form && form.querySelector('input[name="csrf"]'));
+      const genInput = form ? form.querySelector('input[name="generate_api_key"]') : null;
+      const apiTextarea = genInput && genInput.closest('td') ? genInput.closest('td').querySelector('textarea') : null;
+      const apiRaw = apiTextarea ? String(apiTextarea.value || '').trim() : '';
+      const apiKeyMatch = apiRaw.match(/api_key=([^&\s]+)/i);
+      const apiUidMatch = apiRaw.match(/user_id=(\d+)/i);
+      const apiUid = apiUidMatch ? apiUidMatch[1] : '';
+      const hasApiKey = Boolean(apiKeyMatch && apiKeyMatch[1] && apiKeyMatch[1].trim().length > 0);
+      const isGuestApiUid = apiUid === '2' || apiUid === '0';
+      const apiRowText = genInput && genInput.closest('tr') ? String(genInput.closest('tr').textContent || '') : '';
+      const hasEmptyRateLimit = /limit of\s+requests every\s+second/i.test(apiRowText);
+      const isLoggedInOptions = hasCsrf && (hasApiKey || (!isGuestApiUid && !hasEmptyRateLimit));
       const readCookie = (name) => {
         const needle = name + '=';
         for (const part of String(document.cookie || '').split(';')) {
@@ -966,13 +1332,13 @@ pub const RULE34_SESSION_WORKER_INIT_SCRIPT: &str = r#"(function () {
 
       sendResult({
         ok: Boolean(form && tagsEl),
-        mode: hasCsrf ? 'options' : 'options_anon',
+        mode: isLoggedInOptions ? 'options' : 'options_anon',
         status: 200,
         cfBlocked: false,
         url: location.href,
         blacklistText: tagsEl ? String(tagsEl.value || '') : '',
         cdnLocation: cdnLabel || 'Default',
-        text: hasCsrf ? 'authenticated' : 'anonymous',
+        text: isLoggedInOptions ? 'authenticated' : 'anonymous',
       });
       return;
     }
@@ -1049,6 +1415,7 @@ mod tests {
     fn enforces_strict_login_navigation_allowlist() {
         for ok in [
             "https://rule34.xxx/index.php?page=account&s=login",
+            "https://rule34.xxx/index.php?page=account&s=login&code=00",
             "https://rule34.xxx/index.php?page=account&s=options",
             "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b",
         ] {

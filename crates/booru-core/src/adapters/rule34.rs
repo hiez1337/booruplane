@@ -1021,6 +1021,21 @@ pub struct ParsedAccountOptionsForm {
     pub fields: Vec<(String, String)>,
 }
 
+fn is_anonymous_rule34_options_html(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    if lower.contains("you are not logged in") || lower.contains("id=\"user-login\"") {
+        return true;
+    }
+    // Live Rule34 anonymous `s=options` still emits a `<input name="csrf">` field alongside
+    // `&api_key=&user_id=2` in the API credentials textarea and empty rate-limit numbers.
+    let has_guest_uid = lower.contains("&amp;api_key=&amp;user_id=2<")
+        || lower.contains("&api_key=&user_id=2<")
+        || lower.contains("&amp;api_key=&amp;user_id=2&")
+        || lower.contains("&api_key=&user_id=2&");
+    let has_empty_rate_limit = lower.contains("limit of <b></b> requests every <b></b> second");
+    has_guest_uid || has_empty_rate_limit
+}
+
 /// Extracts form fields (including `csrf`, `tags`, `cthreshold`, `pthreshold`, `my_tags`,
 /// `mobile_layout`, `patreon_email`) from Rule34.xxx `index.php?page=account&s=options` HTML.
 pub fn parse_rule34_account_options_html(html: &str) -> ParsedAccountOptionsForm {
@@ -1136,6 +1151,10 @@ pub fn parse_rule34_account_options_html(html: &str) -> ParsedAccountOptionsForm
                 select_chosen = Some(val);
             }
         }
+    }
+
+    if is_anonymous_rule34_options_html(html) {
+        res.logged_in = false;
     }
 
     res
@@ -2020,6 +2039,20 @@ mod tests {
         assert!(parsed.fields.iter().all(|(k, _)| k != "generate_api_key"));
         assert!(parsed.fields.iter().any(|(k, v)| k == "pthreshold" && v == "-2"));
         assert!(parsed.fields.iter().any(|(k, v)| k == "mobile_layout" && v == "default"));
+
+        // Anonymous `s=options` also emits a CSRF token, but carries guest `user_id=2` and empty api_key
+        let anon_html = r#"
+        <div id="user-edit">
+          <form action="index.php?page=account&amp;s=options" method="post">
+            <textarea id="tags" name="tags"></textarea>
+            <textarea>&amp;api_key=&amp;user_id=2</textarea>
+            <input type="checkbox" name="generate_api_key" />
+            <input type="hidden" name="csrf" value="anon_csrf" />
+          </form>
+        </div>
+        "#;
+        let anon_parsed = parse_rule34_account_options_html(anon_html);
+        assert!(!anon_parsed.logged_in);
     }
 
     #[test]

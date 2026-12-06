@@ -3,6 +3,7 @@ name = "booruplane"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
 description = "BooruPlane — минималистичный десктопный клиент для booru-площадок на Rust + Tauri v2"
 
 [lib]

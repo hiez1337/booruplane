@@ -6,7 +6,7 @@
 - `src-tauri/` — Tauri v2 desktop shell: `booru-media://` custom protocol with bounded HTTP `Range` video streaming, crisp `strip=360` preview resizing, LRU cache & CDN routing fallback, isolated WebView2 login window (`auth-webview`) with 3-layer ad-blocking and automatic credential/cookie capture, and typed IPC commands.
 - `ui/` — React 19 + TypeScript + Tailwind CSS v4 + Zustand + native WAI-ARIA `CommandPalette` + Lucide frontend (`Inter` + `JetBrains Mono`), including virtualized `MasonryFeed` (crisp vertical hover-scroll for tall strips, hover video preview), borderless `VideoPlayer`, `LightboxModal` (with comic/strip Reader Mode), dedicated `BlacklistView`, `SettingsView` (`Preferred CDN Location`, proxy, cache, themes, RU/EN), `SiteFavoritesView`, `DownloadsView`, `CollectionsView`, `HistoryView`, and 4-step `OnboardingModal`.
 - `scripts/check_invariants.mjs` — Cross-language Rust <-> TypeScript enum parity (9 enums), Tauri CSP/capability invariants, and UI security checks.
-- `docs/screenshots/` — Redacted, blur-post-processed application showcase screenshots for documentation.
+- `docs/screenshots/` — Application showcase screenshots with redacted account IDs, API keys, and Windows user paths (unblurred except selective card redactions in `favorites.png` and `feed-newest.png`).
 
 ## Browser Support Policy
 

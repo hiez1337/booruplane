@@ -174,6 +174,7 @@ const ru = {
     storagePath: "Хранилище",
     savedToast: "Ключи зашифрованы и сохранены",
     clearedToast: "Ключи удалены",
+    loggedOutToast: "Сессия аккаунта завершена (cookies очищены)",
     emptyInputWarn: "Введите API-ключ, User ID, строку из Account Options или cookies",
     emptyKeyWarn:
       "В строке пустой api_key=: отметьте «Generate New Key?» в Account Options и нажмите «Save».",
@@ -635,6 +636,7 @@ const en: I18nDict = {
     storagePath: "Storage path",
     savedToast: "Credentials encrypted and saved",
     clearedToast: "Credentials removed",
+    loggedOutToast: "Signed out of web session (cookies cleared)",
     emptyInputWarn: "Enter an API key, User ID, Account Options string, or cookies first",
     emptyKeyWarn:
       "api_key= is empty: check \"Generate New Key?\" in Account Options and click \"Save\".",

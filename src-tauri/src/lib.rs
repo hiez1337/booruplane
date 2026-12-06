@@ -159,9 +159,14 @@ async fn clear_credentials(
     state: State<'_, AppState>,
     site: SiteId,
 ) -> Result<AuthStatus, String> {
-    let mut store = state.secrets.write().await;
-    store.clear(site).map_err(|e| e.to_string())?;
-    let status = store.status(site);
+    let status = {
+        let mut store = state.secrets.write().await;
+        store.clear(site).map_err(|e| e.to_string())?;
+        store.status(site)
+    };
+    if site == SiteId::Rule34 {
+        login_window::clear_rule34_webview_session(&app).await;
+    }
     let _ = app.emit("booru:auth-updated", &status);
     Ok(status)
 }
@@ -169,17 +174,10 @@ async fn clear_credentials(
 #[tauri::command]
 async fn open_login_window(
     app: AppHandle,
-    state: State<'_, AppState>,
     open_options: bool,
     verify_favorites_uid: Option<String>,
 ) -> Result<(), String> {
-    let has_session = state
-        .secrets
-        .read()
-        .await
-        .status(SiteId::Rule34)
-        .has_cookies;
-    login_window::open_rule34_login_window(app, open_options, has_session, verify_favorites_uid)
+    login_window::open_rule34_login_window(app, open_options, verify_favorites_uid)
 }
 
 #[tauri::command]

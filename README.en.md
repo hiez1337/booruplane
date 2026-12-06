@@ -5,7 +5,7 @@
 
   <p><strong>Fast, native desktop booru client in Rust + Tauri v2 with zero-ad isolated login, Windows DPAPI credential vault, and local HTTP Range media proxy.</strong></p>
 
-  <img src="docs/screenshots/workspace.png" width="100%" alt="BooruPlane Workspace Overview (Flat Obsidian Dark theme, demonstration media blurred)" />
+  <img src="docs/screenshots/workspace.png" width="100%" alt="BooruPlane Workspace Overview (Flat Obsidian Dark theme, 6 columns, Score sort, 82 posts)" />
 
   <br />
   <br />
@@ -30,7 +30,7 @@
 **BooruPlane** is a lightweight Windows 10 and 11 desktop client built to replace ad-heavy browser tabs with a crisp virtualized feed, predictable security boundaries, and local SQLite persistence.
 
 > [!NOTE]
-> Sensitive artwork previews, personal account IDs, partial API key strings, and Windows user paths across the screenshots below are post-processed with Gaussian blur and masking while keeping the native UI sharp.
+> Live-app screenshots are captured without blurring the UI or general feed cards; only personal account IDs (`ID ••••••`), API keys, and Windows user paths are masked/redacted, with selective blur applied solely to specific cards in `favorites.png` and `feed-newest.png`.
 
 - **Multi-Provider Core (`BooruAdapter`)**: full **Rule34.xxx** support (tag search, live post-count autocomplete, ratings, sorting, image notes, comments, and user favorites sync) paired with architectural **Gelbooru** and **Danbooru** stubs.
 - **Virtualized Masonry & Grid Feed**: smooth GPU-accelerated vertical hover-scroll for tall comic strips (`strip=360` sharp resize), hover video previews, and built-in anti-promo / anti-AI tag filtering without scraping bloat HTML pages.
@@ -43,11 +43,14 @@
 ---
 
 <details>
-<summary>Interface & Original Post-Processed Screenshots Gallery</summary>
+<summary>Interface & Live Application Screenshots Gallery</summary>
 
 <br />
 
-Crisp vertical strip hover-scroll across a 7-column feed *(original screenshot with blurred cards and redacted ID)*
+Live Masonry feed (6 columns, Newest sort, Quest. rating filter, 87 posts; selective blur on column 2 row 1, ID masked)
+![Masonry feed sorted by Newest in BooruPlane](docs/screenshots/feed-newest.png)
+
+Crisp vertical strip hover-scroll across the Masonry feed (`tall_image`, 5 columns, 120 posts, `СТРИП` strip badges, ID masked)
 ![Tall strip hover-scroll preview in BooruPlane](docs/screenshots/tall-strips.png)
 
 Tag Blacklist manager with search, single/AND rules (100-tag meter), and account sync
@@ -59,10 +62,10 @@ General settings, Preferred CDN Location selector (6 nodes), proxy routing, and 
 Lightbox with borderless VideoPlayer controls and tag metadata sidebar
 ![Borderless VideoPlayer inside Lightbox](docs/screenshots/lightbox-video.png)
 
-Structured Lightbox sidebar with artists, characters, tags, collections, and comments *(original redacted screenshot)*
+Full Lightbox view with structured metadata sidebar for artists, characters, tags, collections, and comments
 ![Lightbox sidebar with tags and metadata](docs/screenshots/lightbox-tags.png)
 
-Synced site favorites grid with multi-select batch download and collection actions
+Synced site favorites grid with multi-select batch download and collection actions *(selective blur on the 3 rightmost cards, ID masked)*
 ![Site favorites and batch toolbar](docs/screenshots/favorites.png)
 
 Concurrent Download Manager with MD5 deduplication
@@ -139,7 +142,7 @@ booruplane/
 │       └── store.ts                # Zustand store and Tauri IPC orchestration
 ├── scripts/
 │   └── check_invariants.mjs        # Rust <-> TS enum parity, CSP, and secret checks
-└── docs/screenshots/               # Blur-redacted UI showcase assets
+└── docs/screenshots/               # Redacted UI showcase assets (IDs, keys, and paths masked)
 ```
 
 ---

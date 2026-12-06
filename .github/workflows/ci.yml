@@ -138,6 +138,7 @@ jobs:
           shared-key: ci-win-x64
 
       - name: Strict clippy & workspace tests
+        shell: pwsh
         run: |
           cargo clippy --workspace --all-targets --locked -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

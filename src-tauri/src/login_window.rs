@@ -6,7 +6,8 @@ use booru_core::models::{
     PreferredCdnLocation, SiteId,
 };
 use booru_core::secrets::{
-    extract_cookie_value, login_webview_dir, parse_rule34_credential_string,
+    has_rule34_auth_cookies, infer_rule34_user_id_from_cookies, login_webview_dir,
+    parse_rule34_credential_string,
 };
 use booru_core::security::{
     is_login_navigation_allowed, login_proxy_profile_tag, normalize_webview_proxy_url,
@@ -14,6 +15,7 @@ use booru_core::security::{
 };
 use booru_core::util::now_rfc3339;
 use serde::Deserialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::window::Color;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -27,6 +29,7 @@ static ACTIVE_LOGIN_PROFILE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static ACTIVE_WORKER_PROFILE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static WORKER_RESULT_TX: OnceLock<Mutex<Option<oneshot::Sender<String>>>> = OnceLock::new();
 static WORKER_OP_LOCK: OnceLock<AsyncMutex<()>> = OnceLock::new();
+static PENDING_WEBVIEW_RESET: OnceLock<AtomicBool> = OnceLock::new();
 
 fn active_profile_slot() -> &'static Mutex<Option<String>> {
     ACTIVE_LOGIN_PROFILE.get_or_init(|| Mutex::new(None))
@@ -42,6 +45,10 @@ fn worker_result_slot() -> &'static Mutex<Option<oneshot::Sender<String>>> {
 
 fn worker_op_lock() -> &'static AsyncMutex<()> {
     WORKER_OP_LOCK.get_or_init(|| AsyncMutex::new(()))
+}
+
+fn pending_webview_reset() -> &'static AtomicBool {
+    PENDING_WEBVIEW_RESET.get_or_init(|| AtomicBool::new(false))
 }
 
 pub fn reset_session_worker(app: &AppHandle) {
@@ -89,14 +96,48 @@ async fn read_rule34_cookie_header_async(win: WebviewWindow) -> Option<String> {
         .flatten()
 }
 
-fn infer_numeric_user_id_from_cookies(cookie_header: &str) -> Option<String> {
-    extract_cookie_value(cookie_header, "user_id")
-        .filter(|uid| !uid.is_empty() && uid.chars().all(|c| c.is_ascii_digit()))
+fn clear_rule34_cookies_sync(win: &WebviewWindow) -> Result<(), String> {
+    let mut deleted_any = false;
+    for base in ["https://rule34.xxx/", "https://www.rule34.xxx/"] {
+        let url = Url::parse(base).map_err(|e| e.to_string())?;
+        let cookies = win.cookies_for_url(url).map_err(|e| e.to_string())?;
+        for c in cookies {
+            if win.delete_cookie(c).is_ok() {
+                deleted_any = true;
+            }
+        }
+    }
+    if deleted_any {
+        let _ = win.clear_all_browsing_data();
+    }
+    Ok(())
 }
 
-fn has_auth_session_cookies(cookie_header: &str) -> bool {
-    extract_cookie_value(cookie_header, "pass_hash").is_some()
-        || infer_numeric_user_id_from_cookies(cookie_header).is_some()
+async fn clear_rule34_cookies_async(win: WebviewWindow) -> bool {
+    tokio::task::spawn_blocking(move || clear_rule34_cookies_sync(&win).is_ok())
+        .await
+        .unwrap_or(false)
+}
+
+pub async fn clear_rule34_webview_session(app: &AppHandle) {
+    if let Some(worker) = app.get_webview_window(SESSION_WORKER_LABEL) {
+        let _ = clear_rule34_cookies_async(worker.clone()).await;
+        let _ = worker.clear_all_browsing_data();
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    }
+    reset_session_worker(app);
+    if let Some(login_win) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
+        let _ = clear_rule34_cookies_async(login_win.clone()).await;
+        let _ = login_win.clear_all_browsing_data();
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        if let Ok(login_url) = Url::parse("https://rule34.xxx/index.php?page=account&s=login&code=00")
+        {
+            let _ = login_win.navigate(login_url);
+        }
+        pending_webview_reset().store(false, Ordering::SeqCst);
+    } else {
+        pending_webview_reset().store(true, Ordering::SeqCst);
+    }
 }
 
 async fn persist_captured_auth(
@@ -105,13 +146,14 @@ async fn persist_captured_auth(
     user_id: Option<String>,
     cookies: Option<String>,
     only_if_authenticated_cookies: bool,
+    quiet_if_unchanged: bool,
 ) -> Result<Option<AuthStatus>, String> {
     if only_if_authenticated_cookies
         && api_key.is_none()
         && user_id.is_none()
         && !cookies
             .as_deref()
-            .is_some_and(has_auth_session_cookies)
+            .is_some_and(has_rule34_auth_cookies)
     {
         return Ok(None);
     }
@@ -119,23 +161,52 @@ async fn persist_captured_auth(
     let state = app.state::<AppState>();
     let mut store = state.secrets.write().await;
 
-    let inferred_uid = if user_id.is_none()
-        && store
-            .get(SiteId::Rule34)
-            .and_then(|c| c.user_id.as_deref())
-            .is_none_or(|s| s.trim().is_empty())
-    {
-        cookies
-            .as_deref()
-            .and_then(infer_numeric_user_id_from_cookies)
+    let cookie_uid = cookies
+        .as_deref()
+        .and_then(infer_rule34_user_id_from_cookies);
+
+    let sanitized_uid = user_id.filter(|u| {
+        let t = u.trim();
+        !t.is_empty() && (api_key.is_some() || (t != "2" && t != "0"))
+    });
+    let final_uid = sanitized_uid.or(cookie_uid);
+
+    let prev_uid = store
+        .get(SiteId::Rule34)
+        .and_then(|c| c.user_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "2")
+        .map(ToString::to_string);
+
+    let account_switched = matches!(
+        (final_uid.as_deref(), prev_uid.as_deref()),
+        (Some(new_u), Some(old_u)) if new_u.trim() != old_u
+    );
+    let effective_api_key = if api_key.is_none() && account_switched {
+        Some(String::new())
     } else {
-        None
+        api_key
     };
 
-    let final_uid = user_id.or(inferred_uid);
-    if api_key.is_some() || final_uid.is_some() || cookies.is_some() {
+    if quiet_if_unchanged {
+        let prev = store.get(SiteId::Rule34);
+        let key_unchanged = effective_api_key
+            .as_deref()
+            .is_none_or(|k| prev.and_then(|c| c.api_key.as_deref()).unwrap_or("") == k.trim());
+        let uid_unchanged = final_uid
+            .as_deref()
+            .is_none_or(|u| prev.and_then(|c| c.user_id.as_deref()) == Some(u.trim()));
+        let cookies_unchanged = cookies
+            .as_deref()
+            .is_none_or(|ck| prev.and_then(|c| c.cookies.as_deref()) == Some(ck.trim()));
+        if key_unchanged && uid_unchanged && cookies_unchanged {
+            return Ok(None);
+        }
+    }
+
+    if effective_api_key.is_some() || final_uid.is_some() || cookies.is_some() {
         store
-            .upsert(SiteId::Rule34, api_key, final_uid, cookies)
+            .upsert(SiteId::Rule34, effective_api_key, final_uid, cookies)
             .map_err(|e| e.to_string())?;
     }
     let status = store.status(SiteId::Rule34);
@@ -144,12 +215,32 @@ async fn persist_captured_auth(
     Ok(Some(status))
 }
 
+async fn clear_web_session_credentials(app: &AppHandle) -> Result<AuthStatus, String> {
+    let state = app.state::<AppState>();
+    let mut store = state.secrets.write().await;
+    let has_api_key = store
+        .get(SiteId::Rule34)
+        .and_then(|c| c.api_key.as_deref())
+        .is_some_and(|k| !k.trim().is_empty());
+    let uid_patch = if has_api_key { None } else { Some(String::new()) };
+    store
+        .upsert(SiteId::Rule34, None, uid_patch, Some(String::new()))
+        .map_err(|e| e.to_string())?;
+    let status = store.status(SiteId::Rule34);
+    let _ = app.emit("booru:auth-updated", &status);
+    reset_session_worker(app);
+    Ok(status)
+}
+
 pub async fn sync_cookies_from_login_window(app: &AppHandle) -> Result<AuthStatus, String> {
     let Some(win) = app.get_webview_window(LOGIN_WINDOW_LABEL) else {
         return Err("Окно входа Rule34.xxx сейчас не открыто".to_string());
     };
     let cookie_header = read_rule34_cookie_header_async(win).await;
-    if let Some(status) = persist_captured_auth(app, None, None, cookie_header, false).await? {
+    if !cookie_header.as_deref().is_some_and(has_rule34_auth_cookies) {
+        return Err("Сначала войдите в аккаунт Rule34.xxx в окне входа".to_string());
+    }
+    if let Some(status) = persist_captured_auth(app, None, None, cookie_header, true, false).await? {
         return Ok(status);
     }
     let state = app.state::<AppState>();
@@ -160,7 +251,6 @@ pub async fn sync_cookies_from_login_window(app: &AppHandle) -> Result<AuthStatu
 pub fn open_rule34_login_window(
     app: AppHandle,
     open_options: bool,
-    has_existing_session: bool,
     verify_favorites_uid: Option<String>,
 ) -> Result<(), String> {
     let target = if let Some(uid) = verify_favorites_uid
@@ -171,11 +261,10 @@ pub fn open_rule34_login_window(
         format!("https://rule34.xxx/index.php?page=favorites&s=view&id={uid}")
     } else if open_options {
         "https://rule34.xxx/index.php?page=account&s=options".to_string()
-    } else if has_existing_session {
-        // Rule34 returns a blank white body on s=login when already signed in; land on Account Home instead.
-        "https://rule34.xxx/index.php?page=account&s=home".to_string()
     } else {
-        "https://rule34.xxx/index.php?page=account&s=login".to_string()
+        // `s=login&code=00` renders the login form when signed out and redirects to `s=home` when signed in.
+        // (`s=login` without `&code=00` always returns an empty body on Rule34.xxx.)
+        "https://rule34.xxx/index.php?page=account&s=login&code=00".to_string()
     };
     let url = Url::parse(&target).map_err(|e| e.to_string())?;
 
@@ -191,6 +280,7 @@ pub fn open_rule34_login_window(
         normalize_webview_proxy_url(&raw_proxy)
     };
     let desired_profile = login_proxy_profile_tag(configured_proxy.as_ref());
+    let needs_reset = pending_webview_reset().swap(false, Ordering::SeqCst);
 
     if let Some(existing) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
         let same_profile = active_profile_slot()
@@ -199,21 +289,32 @@ pub fn open_rule34_login_window(
             .and_then(|g| g.clone())
             .as_deref()
             == Some(desired_profile.as_str());
-        if same_profile {
+        if same_profile && !needs_reset {
             let _ = existing.navigate(url);
             let _ = existing.show();
             let _ = existing.set_focus();
             return Ok(());
         }
+        if needs_reset {
+            let _ = existing.clear_all_browsing_data();
+        }
         let _ = existing.destroy();
     }
 
+    let initial_url = if needs_reset {
+        Url::parse("https://rule34.xxx/__booruplane_auth__/boot-reset").unwrap_or_else(|_| url.clone())
+    } else {
+        url.clone()
+    };
+
     let app_for_nav = app.clone();
-    let mut builder = WebviewWindowBuilder::new(&app, LOGIN_WINDOW_LABEL, WebviewUrl::External(url))
+    let mut builder = WebviewWindowBuilder::new(&app, LOGIN_WINDOW_LABEL, WebviewUrl::External(initial_url))
         .title("Rule34.xxx — Аккаунт (BooruPlane)")
-        .inner_size(940.0, 740.0)
+        .inner_size(940.0, 760.0)
         .min_inner_size(720.0, 520.0)
         .center()
+        .decorations(false)
+        .shadow(true)
         .background_color(Color(4, 4, 5, 255))
         .initialization_script(RULE34_LOGIN_INIT_SCRIPT)
         .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Deny)
@@ -223,13 +324,55 @@ pub fn open_rule34_login_window(
                 && let Some(action) = nav_url.path().strip_prefix("/__booruplane_auth__/")
             {
                 let action = action.to_string();
+                if action == "boot-reset" {
+                    return false;
+                }
+                if matches!(action.as_str(), "win-drag" | "win-min" | "win-toggle-max" | "win-close") {
+                    let app_h = app_for_nav.clone();
+                    let act = action.clone();
+                    let _ = app_for_nav.run_on_main_thread(move || {
+                        let Some(win) = app_h.get_webview_window(LOGIN_WINDOW_LABEL) else {
+                            return;
+                        };
+                        match act.as_str() {
+                            "win-drag" => {
+                                let _ = win.start_dragging();
+                            }
+                            "win-min" => {
+                                let _ = win.minimize();
+                            }
+                            "win-toggle-max" => {
+                                if win.is_maximized().unwrap_or(false) {
+                                    let _ = win.unmaximize();
+                                } else {
+                                    let _ = win.maximize();
+                                }
+                            }
+                            "win-close" => {
+                                let _ = win.close();
+                            }
+                            _ => {}
+                        }
+                    });
+                    return false;
+                }
                 let raw_param = nav_url
                     .query_pairs()
                     .find(|(k, _)| k == "raw")
                     .map(|(_, v)| v.into_owned());
+                let explicit_logout = nav_url
+                    .query_pairs()
+                    .any(|(k, v)| k == "explicit" && v == "1");
                 let app_handle = app_for_nav.clone();
 
                 tauri::async_runtime::spawn(async move {
+                    if action == "logged-out" {
+                        if explicit_logout {
+                            let _ = clear_web_session_credentials(&app_handle).await;
+                        }
+                        return;
+                    }
+
                     let cookies = match app_handle.get_webview_window(LOGIN_WINDOW_LABEL) {
                         Some(w) => read_rule34_cookie_header_async(w).await,
                         None => None,
@@ -244,7 +387,17 @@ pub fn open_rule34_login_window(
                         (None, None)
                     };
 
-                    let _ = persist_captured_auth(&app_handle, api_key, user_id, cookies, false).await;
+                    let quiet = action == "sync-cookies-quiet";
+                    let only_auth = action == "sync-cookies" || quiet;
+                    let _ = persist_captured_auth(
+                        &app_handle,
+                        api_key,
+                        user_id,
+                        cookies,
+                        only_auth,
+                        quiet,
+                    )
+                    .await;
                 });
                 return false;
             }
@@ -253,6 +406,7 @@ pub fn open_rule34_login_window(
             if allowed
                 && matches!(nav_url.host_str(), Some("rule34.xxx" | "www.rule34.xxx"))
                 && nav_url.query_pairs().any(|(k, v)| k == "page" && v == "account")
+                && !nav_url.query_pairs().any(|(k, v)| k == "code" && v == "01")
             {
                 let app_handle = app_for_nav.clone();
                 tauri::async_runtime::spawn(async move {
@@ -260,7 +414,7 @@ pub fn open_rule34_login_window(
                         Some(w) => read_rule34_cookie_header_async(w).await,
                         None => None,
                     };
-                    let _ = persist_captured_auth(&app_handle, None, None, cookies, true).await;
+                    let _ = persist_captured_auth(&app_handle, None, None, cookies, true, true).await;
                 });
             }
             allowed
@@ -277,6 +431,22 @@ pub fn open_rule34_login_window(
     let window = builder
         .build()
         .map_err(|e| format!("Не удалось открыть окно входа: {e}"))?;
+
+    if needs_reset {
+        let win_reset = window.clone();
+        let target_url = url.clone();
+        tauri::async_runtime::spawn(async move {
+            for _ in 0..8 {
+                if clear_rule34_cookies_async(win_reset.clone()).await {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+            }
+            let _ = win_reset.clear_all_browsing_data();
+            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+            let _ = win_reset.navigate(target_url);
+        });
+    }
 
     if let Ok(mut slot) = active_profile_slot().lock() {
         *slot = Some(desired_profile);
@@ -297,7 +467,7 @@ pub fn open_rule34_login_window(
                 .await
                 .ok()
                 .flatten();
-                let _ = persist_captured_auth(&app_handle, None, None, cookies, true).await;
+                let _ = persist_captured_auth(&app_handle, None, None, cookies, true, true).await;
                 let _ = app_handle.emit("booru:login-window-closed", ());
                 let _ = win_handle.destroy();
             });
@@ -793,7 +963,7 @@ pub async fn save_rule34_account_options_via_webview(
     // Refresh encrypted DPAPI cookies ONLY if the WebView2 worker actually holds authenticated
     // session cookies, so manually-pasted pass_hash/user_id cookies are never wiped on anonymous CDN sync.
     if let Some(fresh_cookies) = read_rule34_cookie_header_async(win).await
-        && has_auth_session_cookies(&fresh_cookies)
+        && has_rule34_auth_cookies(&fresh_cookies)
     {
         let state = app.state::<AppState>();
         let mut store = state.secrets.write().await;

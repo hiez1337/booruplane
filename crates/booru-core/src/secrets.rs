@@ -449,6 +449,41 @@ pub fn extract_cookie_value(cookie_header: &str, target_name: &str) -> Option<St
     None
 }
 
+/// Extracts a real numeric Rule34.xxx user ID from either `user_id` or modern `r34_uid` (`<id>.<sig>`)
+/// cookies, ignoring Rule34's anonymous guest placeholder (`2` or `0`).
+pub fn infer_rule34_user_id_from_cookies(cookie_header: &str) -> Option<String> {
+    if let Some(uid) = extract_cookie_value(cookie_header, "user_id").filter(|uid| {
+        !uid.is_empty()
+            && uid != "2"
+            && uid != "0"
+            && uid.chars().all(|c| c.is_ascii_digit())
+    }) {
+        return Some(uid);
+    }
+
+    extract_cookie_value(cookie_header, "r34_uid").and_then(|raw| {
+        let prefix = raw.split('.').next().unwrap_or("").trim();
+        if !prefix.is_empty()
+            && prefix != "2"
+            && prefix != "0"
+            && prefix.chars().all(|c| c.is_ascii_digit())
+        {
+            Some(prefix.to_string())
+        } else {
+            None
+        }
+    })
+}
+
+/// Returns `true` when the cookie header holds authenticated Rule34.xxx session cookies
+/// (`__Host-session` / `r34_uid` or legacy `pass_hash` / non-guest `user_id`), ignoring
+/// anonymous `cf_clearance` or `tag_blacklist` cookies.
+pub fn has_rule34_auth_cookies(cookie_header: &str) -> bool {
+    extract_cookie_value(cookie_header, "__Host-session").is_some()
+        || extract_cookie_value(cookie_header, "pass_hash").is_some()
+        || infer_rule34_user_id_from_cookies(cookie_header).is_some()
+}
+
 /// Parses a Rule34 credential snippet such as `&api_key=XXXX&user_id=12345` or `?user_id=12345&api_key=XXXX`.
 pub fn parse_rule34_credential_string(raw: &str) -> (Option<String>, Option<String>) {
     let cleaned = raw.trim().trim_start_matches('?').trim_start_matches('&');
@@ -657,5 +692,25 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_modern_and_legacy_rule34_auth_cookies() {
+        assert!(!has_rule34_auth_cookies("cf_clearance=abc; tag_blacklist=foo; user_id=2"));
+        assert_eq!(infer_rule34_user_id_from_cookies("user_id=2; cf_clearance=x"), None);
+
+        let modern = "cf_clearance=cf; __Host-session=sess123; r34_uid=123456.syntheticSig";
+        assert!(has_rule34_auth_cookies(modern));
+        assert_eq!(
+            infer_rule34_user_id_from_cookies(modern).as_deref(),
+            Some("123456")
+        );
+
+        let legacy = "user_id=987654; pass_hash=deadbeef";
+        assert!(has_rule34_auth_cookies(legacy));
+        assert_eq!(
+            infer_rule34_user_id_from_cookies(legacy).as_deref(),
+            Some("987654")
+        );
     }
 }

@@ -105,13 +105,19 @@ jobs:
           shared-key: release-win-x64
 
       - name: Verify invariants & build frontend
+        shell: pwsh
         run: |
           pnpm --prefix ui install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check_invariants.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --prefix ui run typecheck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --prefix ui run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run Rust clippy, tests & build portable release executable
+        shell: pwsh
         run: |
           cargo clippy --workspace --all-targets --locked -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -123,8 +129,12 @@ jobs:
       - name: Package portable ZIP, SHA256SUMS, and release notes
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $tag = $env:RELEASE_TAG
           $stage = "dist-stage"
+          if (Test-Path -LiteralPath $stage) {
+            Remove-Item -LiteralPath $stage -Recurse -Force
+          }
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/release/booruplane.exe" "$stage/booruplane.exe"
           Copy-Item "README.md", "README.en.md", "LICENSE", "SECURITY.md" "$stage/"
@@ -181,10 +191,12 @@ jobs:
           $smokeDir = Join-Path ([System.IO.Path]::GetTempPath()) ("booruplane-smoke-" + [guid]::NewGuid().ToString('N'))
           try {
             Expand-Archive -Path $zip -DestinationPath $smokeDir -Force
-            $exe = Join-Path $smokeDir "booruplane.exe"
-            if (-not (Test-Path -LiteralPath $exe)) {
-              throw "Extracted ZIP does not contain booruplane.exe"
+            foreach ($required in @("booruplane.exe", "README.md", "README.en.md", "LICENSE", "SECURITY.md")) {
+              if (-not (Test-Path -LiteralPath (Join-Path $smokeDir $required))) {
+                throw "Extracted ZIP does not contain $required"
+              }
             }
+            $exe = Join-Path $smokeDir "booruplane.exe"
             $bytes = [System.IO.File]::ReadAllBytes($exe)
             if ($bytes.Length -lt 1048576 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
               throw "booruplane.exe is missing valid PE header or is unexpectedly small ($($bytes.Length) bytes)"
@@ -200,9 +212,12 @@ jobs:
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
           body_path: release-notes.md
           generate_release_notes: false
-          make_latest: true
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
+          make_latest: ${{ !contains(env.RELEASE_TAG, '-') }}
+          fail_on_unmatched_files: true
           files: |
-            booruplane-*-windows-x64.zip
+            booruplane-${{ env.RELEASE_TAG }}-windows-x64.zip
             SHA256SUMS.txt

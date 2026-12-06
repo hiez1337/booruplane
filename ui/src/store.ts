@@ -457,10 +457,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
       try {
         authUnlisten = await listen<AuthStatus>("booru:auth-updated", (event) => {
           const updated = event.payload;
+          const prevAuth = get().authStatus;
           const prevNeedAuth = get().authRequired;
+          const prevUid = prevAuth?.user_id ?? "";
           set((s) => ({
             authStatus: updated,
-            favUserIdInput: s.favUserIdInput || updated.user_id || "",
+            favUserIdInput: updated.user_id
+              ? (!s.favUserIdInput || s.favUserIdInput === prevUid ? updated.user_id : s.favUserIdInput)
+              : (s.favUserIdInput === prevUid ? "" : s.favUserIdInput),
             ...(updated.has_cookies
               ? {}
               : {
@@ -471,10 +475,18 @@ export const useAppStore = create<AppStore>((set, get) => ({
                 }),
           }));
           const dict = getDict(get().settings.language);
-          get().showToast(
-            updated.has_api_key ? dict.toast.authSaved : dict.toast.authUpdated,
-            "ok"
-          );
+          const lostCookies = Boolean(prevAuth?.has_cookies) && !updated.has_cookies;
+          const lostKey = Boolean(prevAuth?.has_api_key) && !updated.has_api_key;
+          if (!updated.has_api_key && !updated.has_cookies) {
+            get().showToast(dict.auth.clearedToast, "warn");
+          } else if (lostCookies || lostKey) {
+            get().showToast(dict.auth.loggedOutToast, "warn");
+          } else {
+            get().showToast(
+              updated.has_api_key ? dict.toast.authSaved : dict.toast.authUpdated,
+              "ok"
+            );
+          }
           if (prevNeedAuth && updated.has_api_key) {
             void get().runSearch();
           }
