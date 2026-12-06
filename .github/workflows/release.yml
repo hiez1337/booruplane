@@ -10,12 +10,18 @@ on:
         description: "Release tag to publish (e.g. v0.1.0)"
         required: true
         type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to build and attach assets for"
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -25,7 +31,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
-      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - name: Validate release tag
         shell: pwsh
@@ -37,7 +43,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
+          ref: ${{ github.event_name == 'workflow_call' && format('refs/tags/{0}', inputs.tag) || (github.event_name == 'workflow_dispatch' && github.sha || github.ref) }}
           persist-credentials: false
 
       - name: Verify version parity across manifests
@@ -146,16 +152,16 @@ jobs:
           $notes = ""
           if (Test-Path "CHANGELOG.md") {
             $lines = Get-Content -Path "CHANGELOG.md" -Encoding UTF8
-            $escapedTag = [regex]::Escape($tag)
+            $escapedVer = [regex]::Escape($tag.TrimStart('v'))
             $inSection = $false
             $collected = [System.Collections.Generic.List[string]]::new()
             foreach ($line in $lines) {
               if (-not $inSection) {
-                if ($line -match "^##\s+\[$escapedTag\]") {
+                if ($line -match "^##\s+\[?v?$escapedVer(?:\]|\s|$)") {
                   $inSection = $true
                 }
               } else {
-                if ($line -match '^##\s+\[') { break }
+                if ($line -match '^##\s+(?:\[|v?\d+\.\d+)') { break }
                 $collected.Add($line)
               }
             }
