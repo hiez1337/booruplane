@@ -81,10 +81,10 @@ Concurrent Download Manager with MD5 deduplication
 3-layer security architecture for API traffic, booru-media:// streaming, and DPAPI key storage
 ![BooruPlane 3-layer security architecture diagram](docs/screenshots/security-architecture.png)
 
-Zero-ad isolated WebView2 login window with automatic credential and cookie capture *(original redacted screenshot)*
+Zero-ad isolated WebView2 login window with automatic credential and cookie capture *(API key redacted)*
 ![Zero-ad WebView2 authentication window](docs/screenshots/auth-webview.png)
 
-Local secret vault encrypted with Windows DPAPI + owner-only NTFS DACL *(original redacted screenshot)*
+Local secret vault encrypted with Windows DPAPI + owner-only NTFS DACL *(API key, ID, and path redacted)*
 ![Windows DPAPI credential status modal](docs/screenshots/auth-dpapi.png)
 
 4-step First-Run Onboarding modal (can be dismissed permanently or reopened from Settings)

@@ -352,7 +352,13 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
     const style = document.createElement('style');
     style.id = 'booruplane-titlebar-css';
     style.textContent =
-      '* { scrollbar-width: thin !important; scrollbar-color: rgba(161,161,170,0.28) transparent !important; }' +
+      '::-webkit-scrollbar, *::-webkit-scrollbar { width: 8px !important; height: 8px !important; background: transparent !important; }' +
+      '::-webkit-scrollbar-track, *::-webkit-scrollbar-track { background: transparent !important; }' +
+      '::-webkit-scrollbar-thumb, *::-webkit-scrollbar-thumb { background: rgba(161,161,170,0.26) !important; border-radius: 9999px !important; border: 2px solid transparent !important; background-clip: content-box !important; }' +
+      '::-webkit-scrollbar-thumb:hover, *::-webkit-scrollbar-thumb:hover { background: rgba(161,161,170,0.44) !important; border: 2px solid transparent !important; background-clip: content-box !important; }' +
+      '::-webkit-scrollbar-button, *::-webkit-scrollbar-button { display: none !important; width: 0 !important; height: 0 !important; }' +
+      '::-webkit-scrollbar-corner, *::-webkit-scrollbar-corner { background: transparent !important; }' +
+      '@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin !important; scrollbar-color: rgba(161,161,170,0.28) transparent !important; } }' +
       '#booruplane-titlebar { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647; height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 0 12px; background: #0f0f12; color: #ededf0; border-bottom: 1px solid rgba(255,255,255,0.055); font-family: "Inter", "Segoe UI", system-ui, sans-serif; font-size: 12.5px; box-sizing: border-box; user-select: none; -webkit-user-select: none; }' +
       '#booruplane-titlebar .bp-tb-drag { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; height: 100%; cursor: default; }' +
       '#booruplane-titlebar .bp-tb-icon { width: 20px; height: 20px; border-radius: 6px; flex-shrink: 0; display: block; pointer-events: none; }' +
@@ -385,15 +391,8 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
       // Hide green Rule34 chrome, navbar, mascot banner, GDPR overlay, mobile menus
       '#header, ul#navbar, ul#subnavbar, #rmainmenu, #rnomenu1, #rsubmenu, #rnomenu2, #rlmainmenu, #rlnomenu1, #rlsubmenu, #rlnomenu2, #long-notice, #user-index > h1, #gdprconsent, .gdprcontainer, .bp-hidden-item { display: none !important; }' +
       // BooruPlane Obsidian Dark skin (scroll container starts below 80px titlebar + helper bar)
-      // Use ::-webkit-scrollbar ONLY (without scrollbar-width/scrollbar-color, which disables ::-webkit-scrollbar in Chromium and restores Windows arrow buttons)
       'html { background: #040405 !important; height: 100% !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; color-scheme: dark !important; }' +
-      'body { position: fixed !important; top: 80px !important; left: 0 !important; right: 0 !important; bottom: 0 !important; overflow-y: auto !important; overflow-x: hidden !important; background: #040405 !important; color: #ededf0 !important; font-family: "Inter", "Segoe UI", system-ui, sans-serif !important; font-size: 13px !important; line-height: 1.5 !important; margin: 0 !important; padding: 8px 0 20px 0 !important; box-sizing: border-box !important; color-scheme: dark !important; scrollbar-width: auto !important; scrollbar-color: auto !important; }' +
-      'body::-webkit-scrollbar, *::-webkit-scrollbar { width: 8px !important; height: 8px !important; background: transparent !important; }' +
-      'body::-webkit-scrollbar-track, *::-webkit-scrollbar-track { background: transparent !important; }' +
-      'body::-webkit-scrollbar-thumb, *::-webkit-scrollbar-thumb { background: rgba(161,161,170,0.26) !important; border-radius: 9999px !important; border: 2px solid transparent !important; background-clip: content-box !important; }' +
-      'body::-webkit-scrollbar-thumb:hover, *::-webkit-scrollbar-thumb:hover { background: rgba(161,161,170,0.44) !important; border: 2px solid transparent !important; background-clip: content-box !important; }' +
-      'body::-webkit-scrollbar-button, *::-webkit-scrollbar-button { display: none !important; width: 0 !important; height: 0 !important; }' +
-      'body::-webkit-scrollbar-corner, *::-webkit-scrollbar-corner { background: transparent !important; }' +
+      'body { position: fixed !important; top: 80px !important; left: 0 !important; right: 0 !important; bottom: 0 !important; overflow-y: auto !important; overflow-x: hidden !important; background: #040405 !important; color: #ededf0 !important; font-family: "Inter", "Segoe UI", system-ui, sans-serif !important; font-size: 13px !important; line-height: 1.5 !important; margin: 0 !important; padding: 8px 0 20px 0 !important; box-sizing: border-box !important; color-scheme: dark !important; }' +
       'a { color: #ededf0 !important; text-decoration: none !important; }' +
       'a:hover { color: #ffffff !important; }' +
       '#content { max-width: 780px !important; margin: 8px auto !important; padding: 0 20px !important; background: transparent !important; border: 0 !important; float: none !important; width: auto !important; }' +
@@ -559,14 +558,35 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
 
     const dragArea = document.createElement('div');
     dragArea.className = 'bp-tb-drag';
+    let dragPending = null;
     dragArea.addEventListener('mousedown', function (e) {
-      if (e.button === 0) {
-        e.preventDefault();
+      if (e.button !== 0) return;
+      e.preventDefault();
+      if (e.detail === 1) {
+        dragPending = { x: e.clientX, y: e.clientY };
+      } else {
+        dragPending = null;
+      }
+    });
+    window.addEventListener('mousemove', function (e) {
+      if (!dragPending) return;
+      if ((e.buttons & 1) === 0) {
+        dragPending = null;
+        return;
+      }
+      if (Math.hypot(e.clientX - dragPending.x, e.clientY - dragPending.y) >= 4) {
+        dragPending = null;
         sendBridge('win-drag');
       }
     });
+    const clearPendingDrag = function () {
+      dragPending = null;
+    };
+    window.addEventListener('mouseup', clearPendingDrag);
+    window.addEventListener('blur', clearPendingDrag);
     dragArea.addEventListener('dblclick', function (e) {
       e.preventDefault();
+      dragPending = null;
       sendBridge('win-toggle-max');
     });
 
@@ -1526,5 +1546,17 @@ mod tests {
 
         let cleared = merge_rule34_cdn_cookies(Some(&east), PreferredCdnLocation::Default);
         assert_eq!(cleared, "user_id=42; pass_hash=secret");
+    }
+
+    #[test]
+    fn login_init_script_keeps_arrow_free_scrollbars_and_dblclick_safe_drag() {
+        assert!(RULE34_LOGIN_INIT_SCRIPT.contains("::-webkit-scrollbar-button, *::-webkit-scrollbar-button { display: none !important;"));
+        assert!(RULE34_LOGIN_INIT_SCRIPT.contains(
+            "@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin !important;"
+        ));
+        assert_eq!(RULE34_LOGIN_INIT_SCRIPT.matches("scrollbar-width").count(), 1);
+        assert!(RULE34_LOGIN_INIT_SCRIPT.contains("sendBridge('win-drag')"));
+        assert!(RULE34_LOGIN_INIT_SCRIPT.contains("sendBridge('win-toggle-max')"));
+        assert!(RULE34_LOGIN_INIT_SCRIPT.contains("e.detail === 1"));
     }
 }
