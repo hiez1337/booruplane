@@ -114,7 +114,8 @@ private func configureDataStoreProxy(_ rawProxy: String?) {
       let parsed = URL(string: trimmed),
       let host = parsed.host,
       let port = parsed.port,
-      let nwPort = NWEndpoint.Port(rawValue: UInt16(port))
+      let rawPort = UInt16(exactly: port),
+      let nwPort = NWEndpoint.Port(rawValue: rawPort)
     else {
       store.proxyConfigurations = []
       return

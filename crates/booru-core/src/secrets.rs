@@ -1,5 +1,6 @@
 use crate::models::{AuthStatus, SiteCredentials, SiteId};
 use anyhow::{Context, Result};
+#[cfg(windows)]
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::HashMap;
@@ -367,6 +368,7 @@ fn encode_sealed_json<T: Serialize>(value: &T) -> Result<Vec<u8>> {
 }
 
 enum DecodedFile<T> {
+    #[cfg_attr(not(windows), allow(dead_code))]
     Sealed(T),
     LegacyPlaintext(T),
 }

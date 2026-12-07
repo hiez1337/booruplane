@@ -30,8 +30,6 @@ fn pending_webview_reset() -> &'static AtomicBool {
     PENDING_WEBVIEW_RESET.get_or_init(|| AtomicBool::new(false))
 }
 
-pub fn close_all_helper_windows(_app: &AppHandle) {}
-
 #[derive(Debug, Deserialize)]
 struct WorkerFavItem {
     id: u64,
