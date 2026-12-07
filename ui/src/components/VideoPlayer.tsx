@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { getDict } from "../i18n";
+import { isWebmUrl } from "../lib/media";
+import { isIosPlatform } from "../lib/platform";
 import { useAppStore } from "../store";
 import type { LanguageCode } from "../types";
 
@@ -57,6 +59,7 @@ function formatTime(secs: number): string {
 
 export function VideoPlayer({
   src,
+  rawVideoUrl,
   poster,
   defaultMuted,
   autoSkipSecs,
@@ -64,8 +67,10 @@ export function VideoPlayer({
   language,
   onPrevPost,
   onNextPost,
+  onDownload,
 }: {
   src: string;
+  rawVideoUrl?: string;
   poster: string;
   defaultMuted: boolean;
   autoSkipSecs: number;
@@ -73,6 +78,7 @@ export function VideoPlayer({
   language: LanguageCode;
   onPrevPost: () => void;
   onNextPost: () => void;
+  onDownload?: () => void;
 }) {
   const t = getDict(language);
 
@@ -527,18 +533,33 @@ export function VideoPlayer({
       {failed ? (
         <div className="flex max-w-sm flex-col items-center gap-3 rounded-card border border-line-strong bg-panel p-6 text-center">
           <ImageOff className="h-6 w-6 text-danger" />
-          <p className="text-[13px] font-medium text-fg">{t.player.loadFailed}</p>
-          <button
-            type="button"
-            onClick={() => {
-              setFailed(false);
-              setBuffering(true);
-              setRetryNonce((n) => n + 1);
-            }}
-            className="rounded-ctl bg-accent px-3 py-1.5 text-[12px] font-semibold text-accent-fg hover:opacity-90"
-          >
-            {t.lightbox.retryLoad}
-          </button>
+          <p className="text-[13px] font-medium text-fg">
+            {isIosPlatform() && isWebmUrl(rawVideoUrl ?? src)
+              ? t.player.iosWebmUnsupported
+              : t.player.loadFailed}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {onDownload && isIosPlatform() && isWebmUrl(rawVideoUrl ?? src) && (
+              <button
+                type="button"
+                onClick={onDownload}
+                className="rounded-ctl bg-accent px-3 py-1.5 text-[12px] font-semibold text-accent-fg hover:opacity-90"
+              >
+                {t.player.downloadVideo}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setFailed(false);
+                setBuffering(true);
+                setRetryNonce((n) => n + 1);
+              }}
+              className="rounded-ctl bg-raised px-3 py-1.5 text-[12px] font-semibold text-fg hover:bg-hover"
+            >
+              {t.lightbox.retryLoad}
+            </button>
+          </div>
         </div>
       ) : (
         <video
@@ -550,6 +571,7 @@ export function VideoPlayer({
           loop={loop}
           muted={defaultMuted}
           playsInline
+          {...({ "webkit-playsinline": "true" } as Record<string, string>)}
           onClick={togglePlay}
           onDoubleClick={toggleFullscreen}
           onLoadStart={() => setBuffering(true)}

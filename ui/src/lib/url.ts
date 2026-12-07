@@ -1,3 +1,5 @@
+import { getMobileMediaProxy, isAndroidPlatform } from "./platform";
+
 export function parseSafeHttpsUrl(raw: string): { href: string; host: string } | null {
   try {
     const parsed = new URL(raw.trim());
@@ -40,8 +42,16 @@ export function mediaProxyUrl(rawUrl: string, cacheable = true): string {
   if (!isTauriEnv()) {
     return trimmed;
   }
-  const isWindows = typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent);
-  const base = isWindows
+  const mobileProxy = getMobileMediaProxy();
+  if (mobileProxy) {
+    return `${mobileProxy.base}?t=${encodeURIComponent(mobileProxy.token)}&u=${encodeURIComponent(
+      trimmed
+    )}&cache=${cacheable ? "1" : "0"}`;
+  }
+  const usesHttpScheme =
+    (typeof navigator !== "undefined" && /windows|android/i.test(navigator.userAgent)) ||
+    isAndroidPlatform();
+  const base = usesHttpScheme
     ? "http://booru-media.localhost/proxy"
     : "booru-media://localhost/proxy";
   return `${base}?u=${encodeURIComponent(trimmed)}&cache=${cacheable ? "1" : "0"}`;
@@ -62,11 +72,20 @@ export function mediaProxyStripUrl(
   if (!isTauriEnv()) {
     return primary;
   }
-  const isWindows = typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent);
-  const base = isWindows
-    ? "http://booru-media.localhost/proxy"
-    : "booru-media://localhost/proxy";
+  const mobileProxy = getMobileMediaProxy();
   const params = new URLSearchParams();
+  let base: string;
+  if (mobileProxy) {
+    base = mobileProxy.base;
+    params.set("t", mobileProxy.token);
+  } else {
+    const usesHttpScheme =
+      (typeof navigator !== "undefined" && /windows|android/i.test(navigator.userAgent)) ||
+      isAndroidPlatform();
+    base = usesHttpScheme
+      ? "http://booru-media.localhost/proxy"
+      : "booru-media://localhost/proxy";
+  }
   params.set("u", primary);
   const fb = fallbackUrl?.trim();
   if (fb && fb !== primary) {

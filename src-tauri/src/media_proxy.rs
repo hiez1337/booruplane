@@ -8,7 +8,10 @@ use image::{ImageReader, Rgb, RgbImage};
 use std::io::Cursor;
 use tauri::http::{header, Method, Request, Response, StatusCode};
 use tauri::{AppHandle, Manager, UriSchemeResponder};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use url::Url;
+use uuid::Uuid;
 
 const INITIAL_VIDEO_CHUNK_BYTES: u64 = 768 * 1024;
 const VIDEO_CHUNK_BYTES: u64 = 2 * 1024 * 1024;
@@ -646,6 +649,192 @@ async fn serve_media(
         .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "response error"))
 }
 
+const MAX_LOOPBACK_HEAD_BYTES: usize = 16 * 1024;
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+pub fn verify_loopback_token(uri_str: &str, expected_token: &str) -> bool {
+    let Ok(parsed) = Url::parse(uri_str) else {
+        return false;
+    };
+    parsed
+        .query_pairs()
+        .find(|(k, _)| k == "t")
+        .is_some_and(|(_, v)| constant_time_eq(v.as_bytes(), expected_token.as_bytes()))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ParsedLoopbackHead {
+    method: String,
+    target: String,
+    range: Option<String>,
+}
+
+fn parse_loopback_head(raw: &[u8]) -> Option<ParsedLoopbackHead> {
+    let text = std::str::from_utf8(raw).ok()?;
+    let mut lines = text.split("\r\n");
+    let req_line = lines.next()?;
+    let mut parts = req_line.split_whitespace();
+    let method = parts.next()?.to_ascii_uppercase();
+    let target = parts.next()?.to_string();
+    let mut range = None;
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, val)) = line.split_once(':')
+            && name.trim().eq_ignore_ascii_case("range")
+        {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                range = Some(trimmed.to_string());
+            }
+        }
+    }
+    Some(ParsedLoopbackHead {
+        method,
+        target,
+        range,
+    })
+}
+
+fn serialize_http_response(resp: &Response<Vec<u8>>) -> Vec<u8> {
+    let status = resp.status();
+    let reason = status.canonical_reason().unwrap_or("OK");
+    let mut head = format!("HTTP/1.1 {} {}\r\n", status.as_u16(), reason);
+    let mut has_content_len = false;
+    for (name, val) in resp.headers() {
+        if name == header::CONTENT_LENGTH {
+            has_content_len = true;
+        }
+        if let Ok(v) = val.to_str() {
+            head.push_str(name.as_str());
+            head.push_str(": ");
+            head.push_str(v);
+            head.push_str("\r\n");
+        }
+    }
+    if !has_content_len {
+        head.push_str(&format!("content-length: {}\r\n", resp.body().len()));
+    }
+    head.push_str("connection: close\r\n\r\n");
+
+    let mut wire = Vec::with_capacity(head.len() + resp.body().len());
+    wire.extend_from_slice(head.as_bytes());
+    wire.extend_from_slice(resp.body());
+    wire
+}
+
+#[cfg_attr(not(mobile), allow(dead_code))]
+async fn handle_loopback_connection(
+    mut stream: TcpStream,
+    app: AppHandle,
+    port: u16,
+    token: String,
+) {
+    let mut buf = Vec::with_capacity(2048);
+    let mut tmp = [0u8; 2048];
+    let head_end = loop {
+        match tokio::time::timeout(std::time::Duration::from_secs(5), stream.read(&mut tmp)).await {
+            Ok(Ok(0)) | Err(_) => return,
+            Ok(Ok(n)) => {
+                if buf.len().saturating_add(n) > MAX_LOOPBACK_HEAD_BYTES {
+                    let resp = error_response(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE, "headers too large");
+                    let _ = stream.write_all(&serialize_http_response(&resp)).await;
+                    return;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            }
+            Ok(Err(_)) => return,
+        }
+    };
+
+    let Some(parsed) = parse_loopback_head(&buf[..head_end]) else {
+        let resp = error_response(StatusCode::BAD_REQUEST, "malformed HTTP request");
+        let _ = stream.write_all(&serialize_http_response(&resp)).await;
+        return;
+    };
+
+    if parsed.method == "OPTIONS" {
+        let resp = Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
+            .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range, Content-Type")
+            .header(
+                header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                "Content-Range, Content-Length, Accept-Ranges",
+            )
+            .body(Vec::new())
+            .unwrap_or_else(|_| Response::new(Vec::new()));
+        let _ = stream.write_all(&serialize_http_response(&resp)).await;
+        return;
+    }
+
+    if parsed.method != "GET" && parsed.method != "HEAD" {
+        let resp = error_response(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
+        let _ = stream.write_all(&serialize_http_response(&resp)).await;
+        return;
+    }
+
+    let full_uri = format!("http://127.0.0.1:{port}{}", parsed.target);
+    if !verify_loopback_token(&full_uri, &token) {
+        let resp = error_response(StatusCode::FORBIDDEN, "missing or invalid proxy token");
+        let _ = stream.write_all(&serialize_http_response(&resp)).await;
+        return;
+    }
+
+    let is_head = parsed.method == "HEAD";
+    let resp = serve_media(&app, &full_uri, parsed.range.as_deref(), is_head).await;
+    let _ = stream.write_all(&serialize_http_response(&resp)).await;
+}
+
+/// Starts a per-launch authenticated loopback HTTP/1.1 media proxy (`127.0.0.1:<port>/proxy`)
+/// used on mobile WebViews (especially iOS `WKWebView`) for reliable `206 Partial Content` Range streaming.
+#[cfg_attr(not(mobile), allow(dead_code))]
+pub async fn start_loopback_proxy(app: AppHandle) -> Result<(u16, String), String> {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| format!("failed binding mobile media proxy: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("failed reading mobile media proxy addr: {e}"))?
+        .port();
+    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let token_bg = token.clone();
+
+    tauri::async_runtime::spawn(async move {
+        loop {
+            match listener.accept().await {
+                Ok((stream, _peer)) => {
+                    let app_c = app.clone();
+                    let tok_c = token_bg.clone();
+                    tauri::async_runtime::spawn(async move {
+                        handle_loopback_connection(stream, app_c, port, tok_c).await;
+                    });
+                }
+                Err(_) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                }
+            }
+        }
+    });
+
+    Ok((port, token))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -750,5 +939,33 @@ mod tests {
             normalize_range_header("bytes=0-", true),
             "bytes=0-"
         );
+    }
+
+    #[test]
+    fn parses_loopback_http_head_and_enforces_token() {
+        let raw = b"GET /proxy?t=secret123&u=https%3A%2F%2Fwimg.rule34.xxx%2Fimages%2F1%2Fa.mp4%3F9&cache=0 HTTP/1.1\r\nHost: 127.0.0.1:45123\r\nRange: bytes=0-65535\r\n\r\n";
+        let parsed = parse_loopback_head(raw).unwrap();
+        assert_eq!(parsed.method, "GET");
+        assert_eq!(parsed.range.as_deref(), Some("bytes=0-65535"));
+
+        let full_uri = format!("http://127.0.0.1:45123{}", parsed.target);
+        assert!(verify_loopback_token(&full_uri, "secret123"));
+        assert!(!verify_loopback_token(&full_uri, "wrong"));
+        assert!(!verify_loopback_token(
+            "http://127.0.0.1:45123/proxy?u=https%3A%2F%2Fwimg.rule34.xxx%2Fa.jpg",
+            "secret123"
+        ));
+
+        let params = extract_proxy_params(&full_uri).unwrap();
+        assert_eq!(params.target, "https://wimg.rule34.xxx/images/1/a.mp4?9");
+        assert!(!params.cache);
+
+        let resp = ok_media_response(b"hello".to_vec(), "image/jpeg", true, false);
+        let wire = serialize_http_response(&resp);
+        let text = String::from_utf8(wire).unwrap();
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(text.contains("content-type: image/jpeg\r\n"));
+        assert!(text.contains("accept-ranges: bytes\r\n"));
+        assert!(text.ends_with("\r\n\r\nhello"));
     }
 }

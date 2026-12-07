@@ -30,6 +30,7 @@ import { useShallow } from "zustand/react/shallow";
 import { api } from "../api";
 import { getDict } from "../i18n";
 import { computeReaderInitialWidth, isLongStrip, pickVideoUrls } from "../lib/media";
+import { useIsMobileLayout } from "../lib/platform";
 import { mediaProxyUrl, parseSafeHttpsUrl } from "../lib/url";
 import { useAppStore } from "../store";
 import type { Post, PostComment, TagCategory } from "../types";
@@ -127,6 +128,7 @@ export function LightboxModal() {
   );
 
   const t = getDict(settings.language);
+  const isMobileLayout = useIsMobileLayout();
   const titleId = useId();
   const videoRef = useRef<HTMLVideoElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -175,12 +177,30 @@ export function LightboxModal() {
   const [autoScrollSpeed, setAutoScrollSpeed] = useState<0 | 1 | 2 | 3>(0);
   const [hintAutoVisible, setHintAutoVisible] = useState(false);
   const [hintHovered, setHintHovered] = useState(false);
-  const [showInfo, setShowInfo] = useState(true);
+  const [showInfo, setShowInfo] = useState(() => !isMobileLayout);
   const [infoTab, setInfoTab] = useState<"details" | "comments">("details");
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const dragOrigin = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
+  const touchStateRef = useRef<{
+    mode: "none" | "swipe" | "pan" | "pinch";
+    startX: number;
+    startY: number;
+    panX: number;
+    panY: number;
+    pinchDist: number;
+    pinchZoom: number;
+  }>({
+    mode: "none",
+    startX: 0,
+    startY: 0,
+    panX: 0,
+    panY: 0,
+    pinchDist: 0,
+    pinchZoom: 1,
+  });
+  const lastTapAtRef = useRef<number>(0);
   const [comments, setComments] = useState<PostComment[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(false);
   const [postCollectionIds, setPostCollectionIds] = useState<number[]>([]);
@@ -529,9 +549,10 @@ export function LightboxModal() {
 
   const isVideo = post.media_kind === "video";
   const imageRawUrl = useOriginal ? post.file_url : post.sample_url || post.file_url;
+  const videoRawUrl = isVideo ? (pickVideoUrls(post)[0] ?? post.file_url ?? post.sample_url) : "";
   // Keep originals out of the thumbnail LRU disk cache so huge 15-35 MB strips never evict feed thumbnails
   const mediaSrc = isVideo
-    ? mediaProxyUrl(pickVideoUrls(post)[0] ?? post.file_url ?? post.sample_url, false)
+    ? mediaProxyUrl(videoRawUrl, false)
     : mediaProxyUrl(imageRawUrl, !useOriginal);
 
   const safeSource = post.source ? parseSafeHttpsUrl(post.source) : null;
@@ -581,11 +602,32 @@ export function LightboxModal() {
       open={Boolean(post)}
       onClose={closeLightbox}
       labelledBy={titleId}
-      className="bp-lightbox-dialog h-[calc(100dvh-24px)] w-[calc(100vw-24px)] max-w-none"
+      className={
+        isMobileLayout
+          ? "bp-lightbox-dialog h-[100dvh] w-[100vw] max-w-none max-h-none"
+          : "bp-lightbox-dialog h-[calc(100dvh-24px)] w-[calc(100vw-24px)] max-w-none"
+      }
     >
-      <div className="flex h-full w-full flex-col overflow-hidden rounded-card border border-line-strong bg-bg">
+      <div
+        className={`flex h-full w-full flex-col overflow-hidden bg-bg ${
+          isMobileLayout ? "rounded-none border-0" : "rounded-card border border-line-strong"
+        }`}
+      >
         {/* Top Lightbox Chrome */}
-        <div className="relative flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line bg-panel px-3">
+        <div
+          style={
+            isMobileLayout
+              ? {
+                  paddingTop: "var(--safe-top)",
+                  paddingLeft: "max(0.75rem, var(--safe-left))",
+                  paddingRight: "max(0.75rem, var(--safe-right))",
+                }
+              : undefined
+          }
+          className={`relative flex shrink-0 items-center justify-between gap-2 border-b border-line bg-panel ${
+            isMobileLayout ? "min-h-[48px] py-1" : "h-11 px-3"
+          }`}
+        >
           {!isVideo && readerMode && (
             <div
               ref={progressBarRef}
@@ -793,11 +835,86 @@ export function LightboxModal() {
         </div>
 
         {/* Main Viewer Body */}
-        <div className="flex min-h-0 flex-1">
+        <div className="relative flex min-h-0 flex-1">
           {/* Media Stage */}
           <div
             ref={stageRef}
             className="bp-gpu-isolated relative flex min-w-0 flex-1 items-center justify-center overflow-hidden bg-bg"
+            style={{ touchAction: readerMode ? "pan-y pinch-zoom" : "none" }}
+            onTouchStart={(e) => {
+              if (isVideo || readerMode) return;
+              if (e.touches.length === 2) {
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                touchStateRef.current = {
+                  mode: "pinch",
+                  startX: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+                  startY: (e.touches[0].clientY + e.touches[1].clientY) / 2,
+                  panX: pan.x,
+                  panY: pan.y,
+                  pinchDist: Math.max(1, Math.hypot(dx, dy)),
+                  pinchZoom: zoom,
+                };
+              } else if (e.touches.length === 1) {
+                const t0 = e.touches[0];
+                const now = Date.now();
+                if (now - lastTapAtRef.current < 280) {
+                  lastTapAtRef.current = 0;
+                  if (zoom > 1) {
+                    setZoom(1);
+                    setPan({ x: 0, y: 0 });
+                  } else {
+                    setZoom(2);
+                  }
+                  touchStateRef.current.mode = "none";
+                  return;
+                }
+                lastTapAtRef.current = now;
+                touchStateRef.current = {
+                  mode: zoom > 1 ? "pan" : "swipe",
+                  startX: t0.clientX,
+                  startY: t0.clientY,
+                  panX: pan.x,
+                  panY: pan.y,
+                  pinchDist: 0,
+                  pinchZoom: zoom,
+                };
+              }
+            }}
+            onTouchMove={(e) => {
+              if (isVideo || readerMode) return;
+              const st = touchStateRef.current;
+              if (st.mode === "pinch" && e.touches.length === 2) {
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                const dist = Math.max(1, Math.hypot(dx, dy));
+                const nextZoom = Math.max(1, Math.min(5, +(st.pinchZoom * (dist / st.pinchDist)).toFixed(2)));
+                setZoom(nextZoom);
+                if (nextZoom <= 1.02) {
+                  setPan({ x: 0, y: 0 });
+                }
+              } else if (st.mode === "pan" && e.touches.length === 1) {
+                const t0 = e.touches[0];
+                setPan({
+                  x: st.panX + (t0.clientX - st.startX),
+                  y: st.panY + (t0.clientY - st.startY),
+                });
+              }
+            }}
+            onTouchEnd={(e) => {
+              if (isVideo || readerMode) return;
+              const st = touchStateRef.current;
+              if (st.mode === "swipe" && e.changedTouches.length === 1) {
+                const t0 = e.changedTouches[0];
+                const dx = t0.clientX - st.startX;
+                const dy = t0.clientY - st.startY;
+                if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+                  if (dx > 0 && currentIndex > 0) goPrev();
+                  else if (dx < 0) goNext();
+                }
+              }
+              touchStateRef.current.mode = "none";
+            }}
             onMouseDown={(e) => {
               if (isVideo || readerMode || zoom <= 1 || e.button !== 0) return;
               setDragging(true);
@@ -866,6 +983,7 @@ export function LightboxModal() {
               <VideoPlayer
                 key={post.uid}
                 src={mediaSrc}
+                rawVideoUrl={videoRawUrl}
                 poster={mediaProxyUrl(post.preview_url, true)}
                 defaultMuted={settings.video_muted_default}
                 autoSkipSecs={settings.video_auto_skip_secs}
@@ -873,6 +991,7 @@ export function LightboxModal() {
                 language={settings.language}
                 onPrevPost={goPrev}
                 onNextPost={goNext}
+                onDownload={() => void enqueueDownloads([post])}
               />
             ) : readerMode ? (
               <div
@@ -1068,24 +1187,37 @@ export function LightboxModal() {
               </div>
             )}
 
-            <div
-              className={`pointer-events-none absolute ${
-                isVideo ? "top-2" : "bottom-2"
-              } left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-pill border border-line bg-panel/95 px-3 py-1 text-[11px] text-muted transition-opacity duration-200 ${
-                hintAutoVisible || hintHovered ? "opacity-100" : "opacity-0"
-              }`}
-            >
-              {isVideo
-                ? t.lightbox.skipHint
-                : readerMode
-                  ? t.lightbox.readerHint
-                  : t.lightbox.imgHint}
-            </div>
+            {!isMobileLayout && (
+              <div
+                className={`pointer-events-none absolute ${
+                  isVideo ? "top-2" : "bottom-2"
+                } left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-pill border border-line bg-panel/95 px-3 py-1 text-[11px] text-muted transition-opacity duration-200 ${
+                  hintAutoVisible || hintHovered ? "opacity-100" : "opacity-0"
+                }`}
+              >
+                {isVideo
+                  ? t.lightbox.skipHint
+                  : readerMode
+                    ? t.lightbox.readerHint
+                    : t.lightbox.imgHint}
+              </div>
+            )}
           </div>
 
-          {/* Collapsible Metadata & Tags Panel */}
+          {/* Collapsible Metadata & Tags Panel (right sidebar on desktop, bottom sheet on mobile) */}
           {showInfo && (
-            <aside className="bp-gpu-isolated flex w-[320px] shrink-0 flex-col border-l border-line bg-panel">
+            <aside
+              style={
+                isMobileLayout
+                  ? { paddingBottom: "max(0.5rem, var(--safe-bottom))" }
+                  : undefined
+              }
+              className={
+                isMobileLayout
+                  ? "bp-gpu-isolated absolute inset-x-0 bottom-0 z-30 flex max-h-[68dvh] flex-col rounded-t-modal border-t border-line-strong bg-panel shadow-pop"
+                  : "bp-gpu-isolated flex w-[320px] shrink-0 flex-col border-l border-line bg-panel"
+              }
+            >
               <div className="flex items-center gap-1 border-b border-line p-2">
                 <button
                   type="button"

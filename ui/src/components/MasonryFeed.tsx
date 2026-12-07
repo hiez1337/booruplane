@@ -81,6 +81,9 @@ const PostCard = memo(function PostCard({
   const [stripPanning, setStripPanning] = useState(false);
 
   const hoverTimerRef = useRef<number | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressNextClickRef = useRef(false);
   const hoverVideoRef = useRef<HTMLVideoElement | null>(null);
   const baseImgRef = useRef<HTMLImageElement | null>(null);
   const stripImgRef = useRef<HTMLImageElement | null>(null);
@@ -348,10 +351,19 @@ const PostCard = memo(function PostCard({
   useEffect(() => {
     return () => {
       if (stripPanTimerRef.current !== null) window.clearTimeout(stripPanTimerRef.current);
+      if (longPressTimerRef.current !== null) window.clearTimeout(longPressTimerRef.current);
       stripAnimRef.current?.cancel();
       stripProgressAnimRef.current?.cancel();
     };
   }, []);
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  };
 
   const showFallbackStripLayout = longStrip && (!canCrispStrip || stripError);
 
@@ -369,13 +381,56 @@ const PostCard = memo(function PostCard({
         height: item.height,
         contain: "layout style",
       }}
-      onPointerEnter={() => setHovered(true)}
-      onPointerMove={() => {
+      onPointerDown={(e) => {
+        if (e.pointerType !== "touch") return;
+        cancelLongPress();
+        const targetEl = e.currentTarget;
+        const startX = e.clientX;
+        const startY = e.clientY;
+        longPressStartRef.current = { x: startX, y: startY };
+        longPressTimerRef.current = window.setTimeout(() => {
+          longPressTimerRef.current = null;
+          longPressStartRef.current = null;
+          suppressNextClickRef.current = true;
+          targetEl.dispatchEvent(
+            new MouseEvent("contextmenu", {
+              bubbles: true,
+              cancelable: true,
+              clientX: startX,
+              clientY: startY,
+            })
+          );
+        }, 450);
+      }}
+      onPointerEnter={(e) => {
+        if (e.pointerType !== "touch") setHovered(true);
+      }}
+      onPointerMove={(e) => {
+        if (e.pointerType === "touch") {
+          const start = longPressStartRef.current;
+          if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
+            cancelLongPress();
+          }
+          return;
+        }
         if (!hovered) setHovered(true);
       }}
-      onPointerLeave={() => setHovered(false)}
-      onPointerCancel={() => setHovered(false)}
+      onPointerUp={() => cancelLongPress()}
+      onPointerLeave={(e) => {
+        cancelLongPress();
+        if (e.pointerType !== "touch") setHovered(false);
+      }}
+      onPointerCancel={() => {
+        cancelLongPress();
+        setHovered(false);
+      }}
       onClick={(e) => {
+        if (suppressNextClickRef.current) {
+          suppressNextClickRef.current = false;
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         const store = useAppStore.getState();
         if (selectMode || e.ctrlKey || e.metaKey) {
           e.preventDefault();
@@ -733,18 +788,24 @@ export const MasonryFeed = memo(function MasonryFeed({
     return () => ro.disconnect();
   }, []);
 
+  const effectiveColumns = useMemo(() => {
+    if (containerWidth < 520) return Math.min(columns, 2);
+    if (containerWidth < 768) return Math.min(columns, 3);
+    return columns;
+  }, [columns, containerWidth]);
+
   // Incremental layout engine: preserves existing card object references on infinite-scroll appends
   const layout = useMemo(() => {
     const next = computeIncrementalMasonryLayout(
       layoutRef.current,
       posts,
-      columns,
+      effectiveColumns,
       containerWidth,
       layoutMode
     );
     layoutRef.current = next;
     return next;
-  }, [posts, columns, containerWidth, layoutMode]);
+  }, [posts, effectiveColumns, containerWidth, layoutMode]);
 
   // Reset scroll to 0 on new searches, OR restore saved scrollTop on Back/Forward history navigation
   useEffect(() => {

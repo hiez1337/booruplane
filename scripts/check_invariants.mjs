@@ -119,6 +119,41 @@ if (!hasScopedOpener) {
   fail("capabilities/default.json must scope URLs via opener:allow-open-url");
 }
 
+// 3b. Mobile platform overlays & capabilities invariants
+for (const overlayPath of ["src-tauri/tauri.android.conf.json", "src-tauri/tauri.ios.conf.json"]) {
+  const overlay = JSON.parse(readUtf8(overlayPath));
+  const csp = overlay.app?.security?.csp;
+  if (!csp || typeof csp !== "object") {
+    fail(`${overlayPath} must define a non-null CSP object`);
+  } else {
+    if (csp["object-src"] !== "'none'") fail(`${overlayPath} CSP must enforce object-src 'none'`);
+    if (csp["base-uri"] !== "'none'") fail(`${overlayPath} CSP must enforce base-uri 'none'`);
+    if (!String(csp["img-src"] ?? "").includes("127.0.0.1")) {
+      fail(`${overlayPath} CSP img-src must allow local loopback media proxy`);
+    }
+    if (!String(csp["media-src"] ?? "").includes("127.0.0.1")) {
+      fail(`${overlayPath} CSP media-src must allow local loopback media proxy`);
+    }
+  }
+}
+
+const capMobile = JSON.parse(readUtf8("src-tauri/capabilities/mobile.json"));
+const capMobileWindows = capMobile.windows ?? [];
+if (capMobileWindows.length !== 1 || capMobileWindows[0] !== "main") {
+  fail(`capabilities/mobile.json windows must be strictly ["main"], got ${JSON.stringify(capMobileWindows)}`);
+}
+const capMobilePlatforms = capMobile.platforms ?? [];
+if (!capMobilePlatforms.includes("android") || !capMobilePlatforms.includes("iOS")) {
+  fail(`capabilities/mobile.json platforms must include android and iOS, got ${JSON.stringify(capMobilePlatforms)}`);
+}
+const mobilePerms = capMobile.permissions ?? [];
+if (mobilePerms.includes("opener:default")) {
+  fail("capabilities/mobile.json must not grant broad opener:default");
+}
+if (!mobilePerms.some((p) => typeof p === "object" && p !== null && p.identifier === "opener:allow-open-url")) {
+  fail("capabilities/mobile.json must scope URLs via opener:allow-open-url");
+}
+
 // 4. UI safety & anti-slop checks
 const uiSrcFiles = [
   ...walkFiles(path.join(ROOT, "ui/src"), ".ts"),
@@ -144,6 +179,7 @@ for (const absFile of uiSrcFiles) {
 // 5. Credential hygiene check (no accidental live API keys or pass_hash in source)
 const allSrcFiles = [
   ...walkFiles(path.join(ROOT, "crates/booru-core/src"), ".rs"),
+  ...walkFiles(path.join(ROOT, "crates/tauri-plugin-booru-mobile/src"), ".rs"),
   ...walkFiles(path.join(ROOT, "src-tauri/src"), ".rs"),
   ...uiSrcFiles,
 ];

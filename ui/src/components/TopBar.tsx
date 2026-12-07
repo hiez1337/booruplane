@@ -11,10 +11,12 @@ import {
   Grid2x2,
   KeyRound,
   LayoutGrid,
+  Menu,
   Minus,
   RefreshCw,
   Search,
   ShieldAlert,
+  SlidersHorizontal,
   Square,
   X,
 } from "lucide-react";
@@ -22,6 +24,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../api";
 import { getDict } from "../i18n";
+import { isMobilePlatform, useIsMobileLayout } from "../lib/platform";
 import { isTauriEnv } from "../lib/url";
 import { useAppStore } from "../store";
 import type { Rating, SortOrder, TagCategory, TagSuggestion } from "../types";
@@ -41,7 +44,11 @@ function tagCategoryColor(cat: TagCategory): string {
   }
 }
 
-export const TopBar = memo(function TopBar() {
+export const TopBar = memo(function TopBar({
+  onOpenDrawer,
+}: {
+  onOpenDrawer?: () => void;
+}) {
   const {
     activeSite,
     searchInput,
@@ -120,11 +127,14 @@ export const TopBar = memo(function TopBar() {
   const [suggestions, setSuggestions] = useState<TagSuggestion[]>([]);
   const [acOpen, setAcOpen] = useState(false);
   const [acIndex, setAcIndex] = useState(0);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const tauriMode = isTauriEnv();
+  const nativeMobile = isMobilePlatform();
+  const isMobileLayout = useIsMobileLayout();
 
   useEffect(() => {
-    if (!tauriMode) return;
+    if (!tauriMode || nativeMobile) return;
     let alive = true;
     let unlisten: (() => void) | undefined;
     const win = getCurrentWindow();
@@ -155,7 +165,7 @@ export const TopBar = memo(function TopBar() {
       alive = false;
       unlisten?.();
     };
-  }, [tauriMode]);
+  }, [tauriMode, nativeMobile]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -238,55 +248,94 @@ export const TopBar = memo(function TopBar() {
     { id: "random", label: t.topbar.sortRandom },
   ];
 
+  const hasActiveMobileFilters =
+    ratingFilter !== null || sortOrder !== "newest" || excludeAi || !antiPromo || selectMode;
+
   return (
-    <header className="relative z-30 shrink-0 isolate overflow-hidden rounded-b-card bg-panel">
+    <header
+      style={
+        isMobileLayout
+          ? {
+              paddingTop: "var(--safe-top)",
+              paddingLeft: "var(--safe-left)",
+              paddingRight: "var(--safe-right)",
+            }
+          : undefined
+      }
+      className="relative z-30 shrink-0 isolate overflow-visible rounded-b-card bg-panel"
+    >
       {/* Row 1: Brand + Search + Window Controls */}
-      <div className="flex h-11 items-center justify-between gap-2.5 pl-3 pr-2.5">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div
+        className={`flex items-center justify-between ${
+          isMobileLayout ? "min-h-[52px] gap-1.5 px-2.5 py-1.5" : "h-11 gap-2.5 pl-3 pr-2.5"
+        }`}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {isMobileLayout ? (
+            <button
+              type="button"
+              onClick={onOpenDrawer}
+              aria-label={t.nav.menu}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ctl bg-raised text-fg hover:bg-hover"
+            >
+              <Menu className="h-4 w-4" aria-hidden="true" />
+            </button>
+          ) : (
+            <>
+              <div
+                data-tauri-drag-region
+                className="flex h-full shrink-0 cursor-default select-none items-center gap-2 pr-1"
+              >
+                <img
+                  src="/icons/app-icon.png"
+                  alt=""
+                  data-tauri-drag-region
+                  draggable={false}
+                  className="pointer-events-none h-6 w-6 shrink-0 rounded-badge object-contain"
+                />
+                <span
+                  data-tauri-drag-region
+                  className="whitespace-nowrap text-[13.5px] font-semibold tracking-tight text-fg"
+                >
+                  {t.appName}
+                </span>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  disabled={!canGoBack}
+                  onClick={navigateBack}
+                  title={t.topbar.navBack}
+                  aria-label={t.topbar.navBack}
+                  className="flex h-7 w-7 items-center justify-center rounded-ctl text-muted transition-colors hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-30"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canGoForward}
+                  onClick={navigateForward}
+                  title={t.topbar.navForward}
+                  aria-label={t.topbar.navForward}
+                  className="flex h-7 w-7 items-center justify-center rounded-ctl text-muted transition-colors hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-30"
+                >
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </>
+          )}
+
           <div
-            data-tauri-drag-region
-            className="flex h-full shrink-0 cursor-default select-none items-center gap-2 pr-1"
+            className={`relative flex ${
+              isMobileLayout ? "min-w-0 flex-1" : "min-w-[200px] max-w-xl flex-[7]"
+            }`}
           >
-            <img
-              src="/icons/app-icon.png"
-              alt=""
-              data-tauri-drag-region
-              draggable={false}
-              className="pointer-events-none h-6 w-6 shrink-0 rounded-badge object-contain"
-            />
-            <span
-              data-tauri-drag-region
-              className="whitespace-nowrap text-[13.5px] font-semibold tracking-tight text-fg"
+            <div
+              className={`flex w-full items-center gap-1.5 rounded-ctl bg-canvas px-2.5 transition-colors focus-within:bg-raised ${
+                isMobileLayout ? "h-9" : "h-8"
+              }`}
             >
-              {t.appName}
-            </span>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              disabled={!canGoBack}
-              onClick={navigateBack}
-              title={t.topbar.navBack}
-              aria-label={t.topbar.navBack}
-              className="flex h-7 w-7 items-center justify-center rounded-ctl text-muted transition-colors hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-30"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              disabled={!canGoForward}
-              onClick={navigateForward}
-              title={t.topbar.navForward}
-              aria-label={t.topbar.navForward}
-              className="flex h-7 w-7 items-center justify-center rounded-ctl text-muted transition-colors hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-30"
-            >
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          <div className="relative flex min-w-[200px] max-w-xl flex-[7]">
-            <div className="flex h-8 w-full items-center gap-1.5 rounded-ctl bg-canvas px-2.5 transition-colors focus-within:bg-raised">
               <Search className="h-3.5 w-3.5 shrink-0 text-faint" />
               <input
                 ref={inputRef}
@@ -317,6 +366,7 @@ export const TopBar = memo(function TopBar() {
                   if (e.key === "Enter") {
                     e.preventDefault();
                     setAcOpen(false);
+                    inputRef.current?.blur();
                     void runSearch();
                   } else if (e.key === "Escape") {
                     if (acOpen && suggestions.length > 0) {
@@ -327,8 +377,10 @@ export const TopBar = memo(function TopBar() {
                     }
                   }
                 }}
-                placeholder={t.topbar.searchPlaceholder}
-                className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-fg placeholder:font-sans placeholder:text-faint focus:outline-none"
+                placeholder={
+                  isMobileLayout ? t.topbar.searchPlaceholderCompact : t.topbar.searchPlaceholder
+                }
+                className="min-w-0 flex-1 bg-transparent font-mono text-[12.5px] text-fg placeholder:font-sans placeholder:text-faint focus:outline-none"
               />
               {searchInput && (
                 <>
@@ -339,6 +391,7 @@ export const TopBar = memo(function TopBar() {
                       if (label) void saveCurrentSearch(label, searchInput.trim());
                     }}
                     title={t.topbar.saveSearch}
+                    aria-label={t.topbar.saveSearch}
                     className="shrink-0 rounded-badge p-1 text-faint transition-colors hover:bg-hover hover:text-fg"
                   >
                     <BookmarkPlus className="h-3.5 w-3.5" />
@@ -350,27 +403,30 @@ export const TopBar = memo(function TopBar() {
                       void runSearch("");
                     }}
                     title={t.topbar.searchClear}
+                    aria-label={t.topbar.searchClear}
                     className="shrink-0 rounded-badge p-0.5 text-faint hover:bg-hover hover:text-fg"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
                 </>
               )}
-              <button
-                type="button"
-                onClick={() => setCmdkOpen(true)}
-                title="Ctrl+K"
-                className="shrink-0 rounded-badge bg-raised px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted transition-colors hover:bg-hover hover:text-fg"
-              >
-                Ctrl+K
-              </button>
+              {!isMobileLayout && (
+                <button
+                  type="button"
+                  onClick={() => setCmdkOpen(true)}
+                  title="Ctrl+K"
+                  className="shrink-0 rounded-badge bg-raised px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted transition-colors hover:bg-hover hover:text-fg"
+                >
+                  Ctrl+K
+                </button>
+              )}
             </div>
 
             {acOpen && suggestions.length > 0 && (
               <div
                 ref={acBoxRef}
                 role="listbox"
-                className="absolute left-0 right-0 top-[36px] z-50 max-h-[320px] overflow-y-auto rounded-card border border-line-strong bg-panel p-1.5 shadow-pop"
+                className="absolute left-0 right-0 top-[40px] z-50 max-h-[300px] overflow-y-auto rounded-card border border-line-strong bg-panel p-1.5 shadow-pop"
               >
                 {suggestions.map((sug, idx) => (
                   <button
@@ -383,7 +439,7 @@ export const TopBar = memo(function TopBar() {
                       e.preventDefault();
                       applySuggestion(sug);
                     }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-ctl px-2.5 py-1.5 text-left text-[12px] transition-colors ${
+                    className={`flex min-h-[36px] w-full items-center justify-between gap-2 rounded-ctl px-2.5 py-1.5 text-left text-[12px] transition-colors ${
                       idx === acIndex ? "bg-hover text-fg" : "text-fg/90 hover:bg-hover/60"
                     }`}
                   >
@@ -399,27 +455,52 @@ export const TopBar = memo(function TopBar() {
             )}
           </div>
 
-          <div data-tauri-drag-region className="hidden h-9 min-w-[12px] flex-1 sm:block" />
+          {!isMobileLayout && (
+            <div data-tauri-drag-region className="hidden h-9 min-w-[12px] flex-1 sm:block" />
+          )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setSection("downloads")}
-            className="tnum flex h-8 shrink-0 items-center gap-1.5 rounded-ctl bg-raised px-2.5 text-[12px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg"
-            title={t.nav.downloads}
-          >
-            <Download
-              className={`h-3.5 w-3.5 ${activeDownloadCount > 0 ? "text-ok animate-pulse" : ""}`}
-            />
-            {activeDownloadCount > 0 && <span>{activeDownloadCount}</span>}
-          </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {isMobileLayout ? (
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen((v) => !v)}
+              aria-expanded={mobileFiltersOpen}
+              aria-label={t.topbar.filters}
+              title={t.topbar.filters}
+              className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-ctl transition-colors ${
+                mobileFiltersOpen || hasActiveMobileFilters
+                  ? "bg-active text-fg"
+                  : "bg-raised text-muted hover:bg-hover hover:text-fg"
+              }`}
+            >
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              {hasActiveMobileFilters && (
+                <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-ok" />
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSection("downloads")}
+              className="tnum flex h-8 shrink-0 items-center gap-1.5 rounded-ctl bg-raised px-2.5 text-[12px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg"
+              title={t.nav.downloads}
+            >
+              <Download
+                className={`h-3.5 w-3.5 ${activeDownloadCount > 0 ? "text-ok animate-pulse" : ""}`}
+              />
+              {activeDownloadCount > 0 && <span>{activeDownloadCount}</span>}
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => setAuthModalOpen(true)}
-            className="flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-ctl bg-raised px-2.5 text-[12px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg"
+            className={`flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-ctl bg-raised text-[12px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg ${
+              isMobileLayout ? "h-9 w-9" : "h-8 px-2.5"
+            }`}
             title={t.auth.title}
+            aria-label={t.auth.title}
           >
             <KeyRound
               className={`h-3.5 w-3.5 ${
@@ -430,194 +511,203 @@ export const TopBar = memo(function TopBar() {
                   : "text-faint"
               }`}
             />
-            <span className="hidden md:inline">
-              {authStatus?.has_api_key && authStatus?.user_id
-                ? `ID ${authStatus.user_id}`
-                : t.topbar.authNeeded}
-            </span>
+            {!isMobileLayout && (
+              <span className="hidden md:inline">
+                {authStatus?.has_api_key && authStatus?.user_id
+                  ? `ID ${authStatus.user_id}`
+                  : t.topbar.authNeeded}
+              </span>
+            )}
           </button>
 
           <button
             type="button"
             onClick={() => void runSearch()}
             disabled={feedLoading}
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-ctl bg-raised px-2.5 text-[12px] font-medium text-fg transition-colors hover:bg-hover disabled:opacity-50"
+            className={`flex shrink-0 items-center justify-center gap-1.5 rounded-ctl bg-raised text-[12px] font-medium text-fg transition-colors hover:bg-hover disabled:opacity-50 ${
+              isMobileLayout ? "h-9 w-9" : "h-8 px-2.5"
+            }`}
             title={t.topbar.refresh}
+            aria-label={t.topbar.refresh}
           >
             <RefreshCw className={`h-3.5 w-3.5 text-muted ${feedLoading ? "animate-spin" : ""}`} />
           </button>
 
-          <div className="ml-1 flex shrink-0 items-center gap-0.5 pl-1">
-            <button
-              type="button"
-              onClick={() => tauriMode && void getCurrentWindow().minimize()}
-              title={t.topbar.minimize}
-              aria-label={t.topbar.minimize}
-              className="flex h-7 w-7 items-center justify-center rounded-badge text-muted transition-colors hover:bg-raised hover:text-fg"
-            >
-              <Minus className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => tauriMode && void getCurrentWindow().toggleMaximize()}
-              title={maximized ? t.topbar.restore : t.topbar.maximize}
-              aria-label={maximized ? t.topbar.restore : t.topbar.maximize}
-              className="flex h-7 w-7 items-center justify-center rounded-badge text-muted transition-colors hover:bg-raised hover:text-fg"
-            >
-              {maximized ? (
-                <Copy className="h-3 w-3 -scale-x-100" />
-              ) : (
-                <Square className="h-3 w-3" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => tauriMode && void getCurrentWindow().close()}
-              title={t.topbar.close}
-              aria-label={t.topbar.close}
-              className="flex h-7 w-7 items-center justify-center rounded-badge text-muted transition-colors hover:bg-danger/20 hover:text-danger"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          {!isMobileLayout && !nativeMobile && (
+            <div className="ml-1 flex shrink-0 items-center gap-0.5 pl-1">
+              <button
+                type="button"
+                onClick={() => tauriMode && void getCurrentWindow().minimize()}
+                title={t.topbar.minimize}
+                aria-label={t.topbar.minimize}
+                className="flex h-7 w-7 items-center justify-center rounded-badge text-muted transition-colors hover:bg-raised hover:text-fg"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => tauriMode && void getCurrentWindow().toggleMaximize()}
+                title={maximized ? t.topbar.restore : t.topbar.maximize}
+                aria-label={maximized ? t.topbar.restore : t.topbar.maximize}
+                className="flex h-7 w-7 items-center justify-center rounded-badge text-muted transition-colors hover:bg-raised hover:text-fg"
+              >
+                {maximized ? (
+                  <Copy className="h-3 w-3 -scale-x-100" />
+                ) : (
+                  <Square className="h-3 w-3" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => tauriMode && void getCurrentWindow().close()}
+                title={t.topbar.close}
+                aria-label={t.topbar.close}
+                className="flex h-7 w-7 items-center justify-center rounded-badge text-muted transition-colors hover:bg-danger/20 hover:text-danger"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Row 2: Compact Filter & View Strip */}
-      <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 bg-canvas/60 px-3 py-1">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Rating segmented control */}
-          <div className="flex items-center rounded-ctl bg-canvas p-0.5 text-[11.5px]">
-            {ratings.map((r) => (
-              <button
-                key={r.id ?? "all"}
-                type="button"
-                onClick={() => setRatingFilter(r.id)}
-                className={`rounded-pill px-2 py-0.5 font-medium transition-colors ${
-                  ratingFilter === r.id
-                    ? "bg-active text-fg"
-                    : "text-muted hover:text-fg"
-                }`}
-              >
-                {r.label}
-              </button>
-            ))}
-          </div>
+      {/* Row 2: Compact Filter & View Strip (always visible on desktop, collapsible on mobile) */}
+      {(!isMobileLayout || mobileFiltersOpen) && (
+        <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 border-t border-line/60 bg-canvas/60 px-3 py-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Rating segmented control */}
+            <div className="flex items-center rounded-ctl bg-canvas p-0.5 text-[11.5px]">
+              {ratings.map((r) => (
+                <button
+                  key={r.id ?? "all"}
+                  type="button"
+                  onClick={() => setRatingFilter(r.id)}
+                  className={`rounded-pill px-2 py-0.5 font-medium transition-colors ${
+                    ratingFilter === r.id
+                      ? "bg-active text-fg"
+                      : "text-muted hover:text-fg"
+                  }`}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
 
-          {/* Sort segmented control */}
-          <div className="flex items-center rounded-ctl bg-canvas p-0.5 text-[11.5px]">
-            {sorts.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setSortOrder(s.id)}
-                className={`rounded-pill px-2 py-0.5 font-medium transition-colors ${
-                  sortOrder === s.id
-                    ? "bg-active text-fg"
-                    : "text-muted hover:text-fg"
-                }`}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
+            {/* Sort segmented control */}
+            <div className="flex items-center rounded-ctl bg-canvas p-0.5 text-[11.5px]">
+              {sorts.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setSortOrder(s.id)}
+                  className={`rounded-pill px-2 py-0.5 font-medium transition-colors ${
+                    sortOrder === s.id
+                      ? "bg-active text-fg"
+                      : "text-muted hover:text-fg"
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setExcludeAi(!excludeAi)}
-            className={`flex items-center gap-1 rounded-pill px-2 py-1 text-[11.5px] font-medium transition-colors ${
-              excludeAi
-                ? "bg-active text-fg"
-                : "text-muted hover:bg-raised hover:text-fg"
-            }`}
-          >
-            <BotOff className={`h-3.5 w-3.5 ${excludeAi ? "text-ok" : "text-faint"}`} />
-            <span>{t.topbar.excludeAi}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAntiPromo(!antiPromo)}
-            className={`flex items-center gap-1 rounded-pill px-2 py-1 text-[11.5px] font-medium transition-colors ${
-              antiPromo
-                ? "bg-active text-fg"
-                : "text-muted hover:bg-raised hover:text-fg"
-            }`}
-          >
-            <ShieldAlert className={`h-3.5 w-3.5 ${antiPromo ? "text-ok" : "text-faint"}`} />
-            <span>{t.topbar.antiPromo}</span>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={toggleSelectMode}
-            className={`tnum flex items-center gap-1 rounded-pill px-2 py-1 text-[11.5px] font-medium transition-colors ${
-              selectMode
-                ? "bg-active text-fg"
-                : "text-muted hover:bg-raised hover:text-fg"
-            }`}
-          >
-            <CheckSquare className={`h-3.5 w-3.5 ${selectMode ? "text-ok" : "text-faint"}`} />
-            <span>
-              {t.topbar.selectMode}
-              {selectedCount > 0 ? ` (${selectedCount})` : ""}
-            </span>
-          </button>
-
-          {/* Layout switch */}
-          <div className="flex items-center rounded-ctl bg-canvas p-0.5 text-[11.5px]">
             <button
               type="button"
-              onClick={() => setLayoutMode("masonry")}
-              title={t.topbar.masonry}
-              className={`flex items-center gap-1 rounded-pill px-2 py-0.5 transition-colors ${
-                layoutMode === "masonry" ? "bg-active font-medium text-fg" : "text-muted hover:text-fg"
+              onClick={() => setExcludeAi(!excludeAi)}
+              className={`flex items-center gap-1 rounded-pill px-2 py-1 text-[11.5px] font-medium transition-colors ${
+                excludeAi
+                  ? "bg-active text-fg"
+                  : "text-muted hover:bg-raised hover:text-fg"
               }`}
             >
-              <LayoutGrid className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">{t.topbar.masonry}</span>
+              <BotOff className={`h-3.5 w-3.5 ${excludeAi ? "text-ok" : "text-faint"}`} />
+              <span>{t.topbar.excludeAi}</span>
             </button>
+
             <button
               type="button"
-              onClick={() => setLayoutMode("grid")}
-              title={t.topbar.grid}
-              className={`flex items-center gap-1 rounded-pill px-2 py-0.5 transition-colors ${
-                layoutMode === "grid" ? "bg-active font-medium text-fg" : "text-muted hover:text-fg"
+              onClick={() => setAntiPromo(!antiPromo)}
+              className={`flex items-center gap-1 rounded-pill px-2 py-1 text-[11.5px] font-medium transition-colors ${
+                antiPromo
+                  ? "bg-active text-fg"
+                  : "text-muted hover:bg-raised hover:text-fg"
               }`}
             >
-              <Grid2x2 className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">{t.topbar.grid}</span>
+              <ShieldAlert className={`h-3.5 w-3.5 ${antiPromo ? "text-ok" : "text-faint"}`} />
+              <span>{t.topbar.antiPromo}</span>
             </button>
           </div>
 
-          {/* Column count stepper */}
-          <div
-            className="tnum flex items-center gap-1 rounded-ctl bg-canvas px-1.5 py-0.5 text-[11.5px] text-muted"
-            title={t.topbar.columns}
-          >
-            <Columns3 className="h-3.5 w-3.5 text-faint" />
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setColumns(columns - 1)}
-              disabled={columns <= 2}
-              className="rounded-xs px-1 text-muted hover:bg-raised hover:text-fg disabled:opacity-35"
+              onClick={toggleSelectMode}
+              className={`tnum flex items-center gap-1 rounded-pill px-2 py-1 text-[11.5px] font-medium transition-colors ${
+                selectMode
+                  ? "bg-active text-fg"
+                  : "text-muted hover:bg-raised hover:text-fg"
+              }`}
             >
-              −
+              <CheckSquare className={`h-3.5 w-3.5 ${selectMode ? "text-ok" : "text-faint"}`} />
+              <span>
+                {t.topbar.selectMode}
+                {selectedCount > 0 ? ` (${selectedCount})` : ""}
+              </span>
             </button>
-            <span className="w-3 text-center font-mono text-fg">{columns}</span>
-            <button
-              type="button"
-              onClick={() => setColumns(columns + 1)}
-              disabled={columns >= 8}
-              className="rounded-xs px-1 text-muted hover:bg-raised hover:text-fg disabled:opacity-35"
+
+            {/* Layout switch */}
+            <div className="flex items-center rounded-ctl bg-canvas p-0.5 text-[11.5px]">
+              <button
+                type="button"
+                onClick={() => setLayoutMode("masonry")}
+                title={t.topbar.masonry}
+                className={`flex items-center gap-1 rounded-pill px-2 py-0.5 transition-colors ${
+                  layoutMode === "masonry" ? "bg-active font-medium text-fg" : "text-muted hover:text-fg"
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">{t.topbar.masonry}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLayoutMode("grid")}
+                title={t.topbar.grid}
+                className={`flex items-center gap-1 rounded-pill px-2 py-0.5 transition-colors ${
+                  layoutMode === "grid" ? "bg-active font-medium text-fg" : "text-muted hover:text-fg"
+                }`}
+              >
+                <Grid2x2 className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">{t.topbar.grid}</span>
+              </button>
+            </div>
+
+            {/* Column count stepper */}
+            <div
+              className="tnum flex items-center gap-1 rounded-ctl bg-canvas px-1.5 py-0.5 text-[11.5px] text-muted"
+              title={t.topbar.columns}
             >
-              +
-            </button>
+              <Columns3 className="h-3.5 w-3.5 text-faint" />
+              <button
+                type="button"
+                onClick={() => setColumns(columns - 1)}
+                disabled={columns <= (isMobileLayout ? 1 : 2)}
+                className="rounded-xs px-1 text-muted hover:bg-raised hover:text-fg disabled:opacity-35"
+              >
+                −
+              </button>
+              <span className="w-3 text-center font-mono text-fg">{columns}</span>
+              <button
+                type="button"
+                onClick={() => setColumns(columns + 1)}
+                disabled={columns >= (isMobileLayout ? 4 : 8)}
+                className="rounded-xs px-1 text-muted hover:bg-raised hover:text-fg disabled:opacity-35"
+              >
+                +
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </header>
   );
 });

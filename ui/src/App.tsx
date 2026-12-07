@@ -1,13 +1,16 @@
 import { AlertTriangle, Check, Info, Loader2 } from "lucide-react";
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ContextMenuHost } from "./components/ContextMenu";
 import { LightboxModal } from "./components/LightboxModal";
 import { MasonryFeed } from "./components/MasonryFeed";
+import { MobileDrawer } from "./components/MobileDrawer";
+import { MobileNavBar } from "./components/MobileNavBar";
 import { OnboardingModal } from "./components/OnboardingModal";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { getDict } from "./i18n";
+import { useIsMobileLayout } from "./lib/platform";
 import { subscribeSystemTheme } from "./lib/theme";
 import { useAppStore } from "./store";
 
@@ -209,6 +212,9 @@ export default function App() {
     }))
   );
 
+  const isMobileLayout = useIsMobileLayout();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
   const feedResetKey = `${activeSite}|${activeTags}|${ratingFilter ?? "all"}|${sortOrder}|${excludeAi}|${antiPromo}`;
 
   const handleLoadMore = useCallback(() => {
@@ -308,13 +314,21 @@ export default function App() {
   return (
     <div className="flex h-full flex-col bg-bg text-fg">
       <DownloadPoller />
-      <TopBar />
+      <TopBar onOpenDrawer={() => setDrawerOpen(true)} />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-1.5 p-1.5">
+      <div
+        className={`flex min-h-0 flex-1 flex-col ${
+          isMobileLayout ? "gap-0 p-0" : "gap-1.5 p-1.5"
+        }`}
+      >
         <div className="relative flex min-h-0 flex-1 gap-1.5">
-          <Sidebar />
+          {!isMobileLayout && <Sidebar />}
 
-          <main className="min-w-0 flex-1 isolate overflow-hidden rounded-card bg-canvas">
+          <main
+            className={`min-w-0 flex-1 isolate overflow-hidden bg-canvas ${
+              isMobileLayout ? "rounded-none" : "rounded-card"
+            }`}
+          >
             {section === "feed" && (
               <MasonryFeed
                 posts={posts}
@@ -342,8 +356,15 @@ export default function App() {
           </main>
         </div>
 
-        <StatusFooter />
+        {!isMobileLayout && <StatusFooter />}
       </div>
+
+      {isMobileLayout && (
+        <>
+          <MobileNavBar onOpenDrawer={() => setDrawerOpen(true)} drawerOpen={drawerOpen} />
+          <MobileDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+        </>
+      )}
 
       <ModalLayer />
       <ToastHost />

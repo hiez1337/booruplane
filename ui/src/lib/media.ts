@@ -1,6 +1,9 @@
+import { isIosPlatform } from "./platform";
+
 export const LONG_STRIP_RATIO = 2.2;
 
 const VIDEO_URL_RE = /\.(mp4|webm|mov|m4v)(?:$|\?)/i;
+const IOS_FRIENDLY_VIDEO_RE = /\.(mp4|mov|m4v)(?:$|\?)/i;
 
 /**
  * Returns true when `url` points directly to a video container stream (MP4/WebM/MOV/M4V),
@@ -10,8 +13,13 @@ export function isVideoUrl(url: string | null | undefined): boolean {
   return Boolean(url && VIDEO_URL_RE.test(url.trim()));
 }
 
+export function isWebmUrl(url: string | null | undefined): boolean {
+  return Boolean(url && /\.webm(?:$|\?)/i.test(url.trim()));
+}
+
 /**
  * Returns ordered unique playable video URL candidates for hover preview & lightbox.
+ * On iOS WKWebView, prioritizes MP4/MOV/M4V ahead of WebM.
  */
 export function pickVideoUrls(post: {
   sample_url?: string;
@@ -29,6 +37,13 @@ export function pickVideoUrls(post: {
   }
   if (sample && !candidates.includes(sample) && candidates.length === 0) {
     candidates.push(sample);
+  }
+  if (isIosPlatform() && candidates.length > 1) {
+    candidates.sort((a, b) => {
+      const aOk = IOS_FRIENDLY_VIDEO_RE.test(a) ? 0 : 1;
+      const bOk = IOS_FRIENDLY_VIDEO_RE.test(b) ? 0 : 1;
+      return aOk - bOk;
+    });
   }
   return candidates;
 }

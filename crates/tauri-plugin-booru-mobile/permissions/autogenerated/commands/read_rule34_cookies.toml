@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-read-rule34-cookies"
+description = "Enables the read_rule34_cookies command without any pre-configured scope."
+commands.allow = ["read_rule34_cookies"]
+
+[[permission]]
+identifier = "deny-read-rule34-cookies"
+description = "Denies the read_rule34_cookies command without any pre-configured scope."
+commands.deny = ["read_rule34_cookies"]

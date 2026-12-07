@@ -1,9 +1,24 @@
-import { ArrowUpRight, Copy, Download, Film, FolderOpen, Image as ImageIcon, Loader2, Maximize2, RotateCw, Trash2, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  Copy,
+  Download,
+  Film,
+  FolderOpen,
+  Image as ImageIcon,
+  ImageDown,
+  Loader2,
+  Maximize2,
+  RotateCw,
+  Share2,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../api";
 import { getDict } from "../i18n";
 import { isVideoUrl } from "../lib/media";
+import { isMobilePlatform } from "../lib/platform";
 import { formatBytes, mediaProxyStripUrl, mediaProxyUrl } from "../lib/url";
 import { useAppStore } from "../store";
 import type { DownloadStatus, DownloadTask, Post } from "../types";
@@ -116,6 +131,8 @@ export function DownloadsView() {
   );
 
   const [jumpingId, setJumpingId] = useState<string | null>(null);
+  const [exportingId, setExportingId] = useState<string | null>(null);
+  const mobileNative = isMobilePlatform();
   const t = getDict(language);
 
   const knownPostsMap = useMemo(() => {
@@ -170,14 +187,16 @@ export function DownloadsView() {
         </div>
 
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => void api.openDownloadFolder()}
-            className="flex h-8 items-center gap-1.5 rounded-ctl bg-raised px-3 text-[12px] font-medium text-fg hover:bg-hover"
-          >
-            <FolderOpen className="h-3.5 w-3.5 text-muted" />
-            <span>{t.downloads.openFolder}</span>
-          </button>
+          {!mobileNative && (
+            <button
+              type="button"
+              onClick={() => void api.openDownloadFolder()}
+              className="flex h-8 items-center gap-1.5 rounded-ctl bg-raised px-3 text-[12px] font-medium text-fg hover:bg-hover"
+            >
+              <FolderOpen className="h-3.5 w-3.5 text-muted" />
+              <span>{t.downloads.openFolder}</span>
+            </button>
+          )}
           {downloads.length > 0 && (
             <>
               <button
@@ -269,6 +288,54 @@ export function DownloadsView() {
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1">
+                      {mobileNative && task.status === "completed" && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={exportingId !== null}
+                            onClick={async () => {
+                              setExportingId(task.id);
+                              try {
+                                await api.saveDownloadToGallery(task.id);
+                                showToast(t.downloads.savedToGalleryToast, "ok");
+                              } catch (err) {
+                                showToast(
+                                  err instanceof Error ? err.message : String(err),
+                                  "error"
+                                );
+                              } finally {
+                                setExportingId(null);
+                              }
+                            }}
+                            title={t.downloads.saveToGallery}
+                            className="flex h-8 items-center gap-1 rounded-badge bg-raised px-2 text-[11.5px] font-medium text-fg hover:bg-hover disabled:opacity-50"
+                          >
+                            <ImageDown className="h-3.5 w-3.5 text-ok" />
+                            <span className="hidden sm:inline">{t.downloads.saveToGallery}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={exportingId !== null}
+                            onClick={async () => {
+                              setExportingId(task.id);
+                              try {
+                                await api.shareDownload(task.id);
+                              } catch (err) {
+                                showToast(
+                                  err instanceof Error ? err.message : String(err),
+                                  "error"
+                                );
+                              } finally {
+                                setExportingId(null);
+                              }
+                            }}
+                            title={t.downloads.share}
+                            className="flex h-8 items-center gap-1 rounded-badge bg-raised px-2 text-[11.5px] font-medium text-muted hover:bg-hover hover:text-fg disabled:opacity-50"
+                          >
+                            <Share2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         disabled={jumpingId !== null}

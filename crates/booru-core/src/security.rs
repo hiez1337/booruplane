@@ -246,6 +246,7 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
   const host = String(location.hostname || '').toLowerCase();
   if (host !== 'rule34.xxx' && !host.endsWith('.rule34.xxx')) return;
   const isRule34Site = host === 'rule34.xxx' || host === 'www.rule34.xxx';
+  const isMobile = Boolean(window.__BP_MOBILE__);
 
   // 1. Block popups & click-hijackers
   try {
@@ -461,7 +462,19 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
       'input[type="submit"]:hover, button[type="submit"]:hover { opacity: 0.9 !important; }' +
       '.bp-extra-toggle-btn { width: 100%; background: #17171b !important; color: #a1a1aa !important; border: 1px solid rgba(255,255,255,0.08) !important; border-radius: 11px !important; padding: 8px 14px !important; font-size: 12px !important; font-weight: 500 !important; cursor: pointer !important; text-align: left !important; }' +
       '.bp-extra-toggle-btn:hover { background: #1f1f25 !important; color: #ededf0 !important; }' +
-      '#notice { background: #17171b !important; color: #34d399 !important; border: 1px solid rgba(52,211,153,0.35) !important; border-radius: 11px !important; padding: 10px 14px !important; margin: 0 auto 14px auto !important; max-width: 740px !important; }';
+      '#notice { background: #17171b !important; color: #34d399 !important; border: 1px solid rgba(52,211,153,0.35) !important; border-radius: 11px !important; padding: 10px 14px !important; margin: 0 auto 14px auto !important; max-width: 740px !important; }' +
+      (isMobile
+        ? 'body { top: 44px !important; padding: 6px 0 28px 0 !important; -webkit-overflow-scrolling: touch !important; }' +
+          '#booruplane-bar { top: 0 !important; height: 44px !important; padding: 0 10px !important; gap: 6px !important; }' +
+          '#booruplane-bar .bp-brand { display: none !important; }' +
+          '#booruplane-bar button { padding: 6px 9px !important; font-size: 11.5px !important; min-height: 32px !important; }' +
+          '#content { padding: 0 10px !important; margin: 6px auto !important; }' +
+          '#user-index, #user-edit, #user-login, #content > form, #content > div.bp-auth-card, .bp-rate-card { padding: 16px 14px !important; border-radius: 16px !important; }' +
+          'table.form tr.bp-api-row td { display: block !important; width: 100% !important; box-sizing: border-box !important; border-left: 1px solid rgba(52,211,153,0.35) !important; border-right: 1px solid rgba(52,211,153,0.35) !important; }' +
+          'table.form tr.bp-api-row td:first-child { border-radius: 13px 13px 0 0 !important; border-bottom: 0 !important; padding-bottom: 4px !important; }' +
+          'table.form tr.bp-api-row td:last-child { border-radius: 0 0 13px 13px !important; border-top: 0 !important; padding-top: 4px !important; }' +
+          '.bp-anon-banner { flex-direction: column !important; align-items: stretch !important; }'
+        : '');
     target.appendChild(style);
   }
 
@@ -540,7 +553,7 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
   }
 
   function renderCustomTitlebar() {
-    if (!isRule34Site) return;
+    if (!isRule34Site || isMobile) return;
     const hostEl = document.body || document.documentElement;
     if (!hostEl) return;
     injectTitlebarCss();
@@ -1119,6 +1132,13 @@ pub const RULE34_LOGIN_INIT_SCRIPT: &str = r#"(function () {
 })();
 "#;
 
+/// Returns `RULE34_LOGIN_INIT_SCRIPT` configured for native mobile WebViews (Android WebView / iOS WKWebView):
+/// suppresses desktop window drag/min/max titlebar controls while keeping full Obsidian skin, ad-blocking,
+/// Cloudflare Turnstile preservation, and automatic API key / cookie capture.
+pub fn mobile_login_init_script() -> String {
+    format!("window.__BP_MOBILE__ = true;\n{RULE34_LOGIN_INIT_SCRIPT}")
+}
+
 /// Direct top-level navigation WebView2 session worker script for Rule34 HTML/cookie operations
 /// (favorites page, addfav.php, favorites delete). Runs 1 real document navigation (Sec-Fetch-Mode: navigate)
 /// so Cloudflare challenge precursor passes cleanly without hitting cors-fetch 403 or 2-req/10s rate limits.
@@ -1558,5 +1578,13 @@ mod tests {
         assert!(RULE34_LOGIN_INIT_SCRIPT.contains("sendBridge('win-drag')"));
         assert!(RULE34_LOGIN_INIT_SCRIPT.contains("sendBridge('win-toggle-max')"));
         assert!(RULE34_LOGIN_INIT_SCRIPT.contains("e.detail === 1"));
+    }
+
+    #[test]
+    fn mobile_login_init_script_sets_mobile_flag_and_preserves_extract_bridge() {
+        let mobile_js = mobile_login_init_script();
+        assert!(mobile_js.starts_with("window.__BP_MOBILE__ = true;"));
+        assert!(mobile_js.contains("if (!isRule34Site || isMobile) return;"));
+        assert!(mobile_js.contains("sendBridge('extract?raw='"));
     }
 }

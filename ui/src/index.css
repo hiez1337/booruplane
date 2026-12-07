@@ -39,6 +39,10 @@
 
 :root {
   color-scheme: light dark;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
 }
 
 :root:has(> head > meta[name="color-scheme"][content="dark"]),
@@ -119,6 +123,109 @@ body {
   text-rendering: optimizeLegibility;
   overflow: hidden;
   user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+@media (pointer: coarse) {
+  .bp-touch-target {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+}
+
+/* Swipeable Mobile Navigation Drawer (Modern Web Guidance scroll-snap top-layer pattern) */
+dialog.bp-drawer {
+  --drawer-width: min(20rem, 84dvw, calc(100dvw - 24px));
+  --drawer-backdrop: 0;
+  inset: 0;
+  width: 100dvw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  overflow: hidden;
+}
+
+dialog.bp-drawer::backdrop {
+  background: rgb(0 0 0);
+  opacity: calc(var(--drawer-backdrop) * 0.68);
+  backdrop-filter: none;
+}
+
+.bp-drawer-scroller {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--drawer-width) 100%;
+  overflow-x: scroll;
+  overscroll-behavior: none;
+  scrollbar-width: none;
+  scroll-snap-type: x mandatory;
+}
+
+.bp-drawer-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bp-drawer-scroller {
+    scroll-behavior: smooth;
+  }
+}
+
+.bp-drawer-scroller::after {
+  content: "";
+  scroll-snap-align: end;
+  scroll-initial-target: nearest;
+}
+
+.bp-drawer-sheet {
+  display: flex;
+  flex-direction: column;
+  height: 100svh;
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+  padding-left: var(--safe-left);
+  background: var(--panel);
+  color: var(--fg);
+  border-right: 1px solid var(--line-strong);
+  overflow-y: auto;
+  scroll-snap-align: start;
+  scrollbar-width: none;
+}
+
+@supports (animation-timeline: scroll()) {
+  dialog.bp-drawer {
+    timeline-scope: --bp-drawer-fade;
+    animation: bp-fade-drawer-backdrop linear both;
+    animation-timeline: --bp-drawer-fade;
+  }
+
+  .bp-drawer-scroller {
+    scroll-timeline: --bp-drawer-fade x;
+  }
+
+  @property --drawer-backdrop {
+    syntax: "<number>";
+    inherits: true;
+    initial-value: 0;
+  }
+
+  @keyframes bp-fade-drawer-backdrop {
+    0% {
+      --drawer-backdrop: 1;
+    }
+    100% {
+      --drawer-backdrop: 0;
+    }
+  }
 }
 
 .tnum {

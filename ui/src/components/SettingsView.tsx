@@ -20,6 +20,7 @@ import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../api";
 import { getDict } from "../i18n";
+import { isMobilePlatform } from "../lib/platform";
 import { formatBytes } from "../lib/url";
 import { useAppStore } from "../store";
 import type {
@@ -181,6 +182,7 @@ export function SettingsView() {
   }, [refreshCacheStats]);
 
   const t = getDict(draft.language);
+  const mobileNative = isMobilePlatform();
 
   const normalizeCacheMb = (raw: string): number => {
     const parsed = Number.parseInt(raw, 10);
@@ -355,8 +357,8 @@ export function SettingsView() {
                 </label>
                 <input
                   type="range"
-                  min={2}
-                  max={8}
+                  min={mobileNative ? 1 : 2}
+                  max={mobileNative ? 4 : 8}
                   value={draft.columns}
                   onChange={(e) => setDraft({ ...draft, columns: Number(e.target.value) })}
                   className="mt-1.5 w-full accent-fg"
@@ -607,15 +609,17 @@ export function SettingsView() {
                 <span>{t.settings.videoMuted}</span>
               </label>
 
-              <label className="flex cursor-pointer items-center gap-2.5 text-[12.5px] text-fg">
-                <input
-                  type="checkbox"
-                  checked={draft.hover_video_preview}
-                  onChange={(e) => setDraft({ ...draft, hover_video_preview: e.target.checked })}
-                  className="h-4 w-4 accent-fg"
-                />
-                <span>{t.settings.hoverPreview}</span>
-              </label>
+              {!mobileNative && (
+                <label className="flex cursor-pointer items-center gap-2.5 text-[12.5px] text-fg">
+                  <input
+                    type="checkbox"
+                    checked={draft.hover_video_preview}
+                    onChange={(e) => setDraft({ ...draft, hover_video_preview: e.target.checked })}
+                    className="h-4 w-4 accent-fg"
+                  />
+                  <span>{t.settings.hoverPreview}</span>
+                </label>
+              )}
 
               <div className="max-w-xs">
                 <label className="mb-1 block text-[11.5px] text-muted">
@@ -645,29 +649,35 @@ export function SettingsView() {
               <span>{t.settings.downloads}</span>
             </div>
             <div className="space-y-3">
-              <div>
-                <label className="mb-1 block text-[11.5px] text-muted">
-                  {t.settings.downloadDir}
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    value={draft.download_dir}
-                    onChange={(e) => setDraft({ ...draft, download_dir: e.target.value })}
-                    className="h-9 flex-1 rounded-ctl border border-line bg-canvas px-3 font-mono text-[12px] text-fg focus:border-line-strong"
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const picked = await api.pickFolder(draft.download_dir || undefined);
-                      if (picked) setDraft({ ...draft, download_dir: picked });
-                    }}
-                    className="flex h-9 items-center gap-1.5 rounded-ctl bg-raised px-3 text-[12px] font-medium text-fg hover:bg-hover"
-                  >
-                    <FolderOpen className="h-3.5 w-3.5 text-muted" />
-                    <span>{t.settings.chooseFolder}</span>
-                  </button>
+              {mobileNative ? (
+                <p className="rounded-ctl border border-line bg-canvas px-3 py-2.5 text-[12px] leading-relaxed text-muted">
+                  {t.settings.mobileDownloadsHint}
+                </p>
+              ) : (
+                <div>
+                  <label className="mb-1 block text-[11.5px] text-muted">
+                    {t.settings.downloadDir}
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      value={draft.download_dir}
+                      onChange={(e) => setDraft({ ...draft, download_dir: e.target.value })}
+                      className="h-9 flex-1 rounded-ctl border border-line bg-canvas px-3 font-mono text-[12px] text-fg focus:border-line-strong"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const picked = await api.pickFolder(draft.download_dir || undefined);
+                        if (picked) setDraft({ ...draft, download_dir: picked });
+                      }}
+                      className="flex h-9 items-center gap-1.5 rounded-ctl bg-raised px-3 text-[12px] font-medium text-fg hover:bg-hover"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-muted" />
+                      <span>{t.settings.chooseFolder}</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div>
                 <label className="mb-1 block text-[11.5px] text-muted">

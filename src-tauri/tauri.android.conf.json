@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "app.booruplane.mobile",
+  "app": {
+    "security": {
+      "csp": {
+        "default-src": "'self' customprotocol: asset: http://booru-media.localhost booru-media: http://127.0.0.1:*",
+        "connect-src": "ipc: http://ipc.localhost http://booru-media.localhost booru-media: http://127.0.0.1:*",
+        "img-src": "'self' asset: http://asset.localhost http://booru-media.localhost booru-media: http://127.0.0.1:* data: blob:",
+        "media-src": "'self' asset: http://asset.localhost http://booru-media.localhost booru-media: http://127.0.0.1:* blob:",
+        "style-src": "'unsafe-inline' 'self'",
+        "object-src": "'none'",
+        "base-uri": "'none'"
+      }
+    }
+  },
+  "bundle": {
+    "android": {
+      "minSdkVersion": 24
+    }
+  }
+}

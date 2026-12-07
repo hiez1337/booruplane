@@ -26,6 +26,7 @@ concurrency:
 
 jobs:
   build-windows:
+    name: Build Windows x64 (Required)
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -132,7 +133,7 @@ jobs:
           cargo build --release --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Package portable ZIP, SHA256SUMS, and release notes
+      - name: Package portable ZIP & extract release notes
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -146,8 +147,26 @@ jobs:
           Copy-Item "README.md", "README.en.md", "LICENSE", "SECURITY.md" "$stage/"
           $zip = "booruplane-$tag-windows-x64.zip"
           Compress-Archive -Path "$stage/*" -DestinationPath $zip -Force
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $zip" | Set-Content -Encoding ASCII "SHA256SUMS.txt"
+
+          $smokeDir = Join-Path ([System.IO.Path]::GetTempPath()) ("booruplane-smoke-" + [guid]::NewGuid().ToString('N'))
+          try {
+            Expand-Archive -Path $zip -DestinationPath $smokeDir -Force
+            foreach ($required in @("booruplane.exe", "README.md", "README.en.md", "LICENSE", "SECURITY.md")) {
+              if (-not (Test-Path -LiteralPath (Join-Path $smokeDir $required))) {
+                throw "Extracted ZIP does not contain $required"
+              }
+            }
+            $exe = Join-Path $smokeDir "booruplane.exe"
+            $bytes = [System.IO.File]::ReadAllBytes($exe)
+            if ($bytes.Length -lt 1048576 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+              throw "booruplane.exe is missing valid PE header or is unexpectedly small ($($bytes.Length) bytes)"
+            }
+            Write-Output "Verified $zip ($($bytes.Length) B executable)"
+          } finally {
+            if (Test-Path -LiteralPath $smokeDir) {
+              Remove-Item -LiteralPath $smokeDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
 
           $notes = ""
           if (Test-Path "CHANGELOG.md") {
@@ -168,51 +187,315 @@ jobs:
             $notes = ($collected -join "`n").Trim()
           }
           if ([string]::IsNullOrWhiteSpace($notes)) {
-            $notes = "BooruPlane $tag portable Windows x64 release."
+            $notes = "BooruPlane $tag release."
           }
-          $notes = "$notes`n`n**SHA-256 (``$zip``)**: ``$hash``"
-          [System.IO.File]::WriteAllText((Join-Path $PWD "release-notes.md"), "$notes`n", [System.Text.UTF8Encoding]::new($false))
+          [System.IO.File]::WriteAllText((Join-Path $PWD "release-notes-base.md"), "$notes`n", [System.Text.UTF8Encoding]::new($false))
 
-      - name: Verify packaged ZIP and SHA256SUMS
-        shell: pwsh
+      - name: Upload Windows release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            booruplane-${{ env.RELEASE_TAG }}-windows-x64.zip
+            release-notes-base.md
+
+  build-android:
+    name: Build Android arm64 APK
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_call' && format('refs/tags/{0}', inputs.tag) || (github.event_name == 'workflow_dispatch' && github.sha || github.ref) }}
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+
+      - name: Setup Java JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: temurin
+
+      - name: Setup Rust toolchain (Android aarch64)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-android-arm64
+
+      - name: Configure Android SDK & NDK
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          $tag = $env:RELEASE_TAG
-          $zip = "booruplane-$tag-windows-x64.zip"
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_HOME="$SDK"
+          export ANDROID_SDK_ROOT="$SDK"
+          export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$PATH"
+          if [ ! -d "$SDK/platforms/android-36" ]; then
+            yes | sdkmanager --licenses >/dev/null || true
+            sdkmanager "platforms;android-36" "build-tools;35.0.0"
+          fi
+          NDK_DIR="$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$NDK_DIR" ]; then
+            yes | sdkmanager --licenses >/dev/null || true
+            sdkmanager "ndk;27.2.12479018"
+            NDK_DIR="$SDK/ndk/27.2.12479018"
+          fi
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
 
-          $checksumLine = (Get-Content -Path "SHA256SUMS.txt" -Encoding ASCII | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
-          if ($checksumLine -notmatch '^([0-9a-fA-F]{64})\s+(.+)$') {
-            throw "Unexpected SHA256SUMS.txt format: '$checksumLine'"
-          }
-          $recordedHash = $Matches[1].ToLowerInvariant()
-          $recordedFile = $Matches[2].Trim()
-          if ($recordedFile -ne $zip) {
-            throw "SHA256SUMS.txt filename mismatch: expected '$zip', got '$recordedFile'"
-          }
-          $actualHash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actualHash -ne $recordedHash) {
-            throw "SHA-256 mismatch for ${zip}: recorded=$recordedHash actual=$actualHash"
-          }
+      - name: Install dependencies & build frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm --prefix ui install --frozen-lockfile
+          pnpm --prefix ui run build
 
-          $smokeDir = Join-Path ([System.IO.Path]::GetTempPath()) ("booruplane-smoke-" + [guid]::NewGuid().ToString('N'))
-          try {
-            Expand-Archive -Path $zip -DestinationPath $smokeDir -Force
-            foreach ($required in @("booruplane.exe", "README.md", "README.en.md", "LICENSE", "SECURITY.md")) {
-              if (-not (Test-Path -LiteralPath (Join-Path $smokeDir $required))) {
-                throw "Extracted ZIP does not contain $required"
-              }
-            }
-            $exe = Join-Path $smokeDir "booruplane.exe"
-            $bytes = [System.IO.File]::ReadAllBytes($exe)
-            if ($bytes.Length -lt 1048576 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
-              throw "booruplane.exe is missing valid PE header or is unexpectedly small ($($bytes.Length) bytes)"
-            }
-            Write-Output "Verified $zip ($($bytes.Length) B executable, sha256=$actualHash)"
-          } finally {
-            if (Test-Path -LiteralPath $smokeDir) {
-              Remove-Item -LiteralPath $smokeDir -Recurse -Force -ErrorAction SilentlyContinue
-            }
-          }
+      - name: Initialize Android project & build APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm tauri android init --ci --skip-targets-install
+          pnpm tauri icon src-tauri/icons/icon.png
+          mkdir -p src-tauri/gen/android/app/src/main/res/xml
+          cat > src-tauri/gen/android/app/src/main/res/xml/network_security_config.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <network-security-config>
+            <base-config cleartextTrafficPermitted="false" />
+            <domain-config cleartextTrafficPermitted="true">
+              <domain includeSubdomains="false">127.0.0.1</domain>
+              <domain includeSubdomains="false">localhost</domain>
+              <domain includeSubdomains="false">booru-media.localhost</domain>
+            </domain-config>
+          </network-security-config>
+          EOF
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          txt = manifest.read_text(encoding="utf-8")
+          if "android:networkSecurityConfig=" not in txt:
+              txt = txt.replace(
+                  "<application",
+                  '<application android:networkSecurityConfig="@xml/network_security_config"',
+                  1,
+              )
+              manifest.write_text(txt, encoding="utf-8")
+          PY
+          pnpm tauri android build --apk --target aarch64 --ci
+
+      - name: Sign & package release APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          RAW_APK="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | head -n 1)"
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          OUT_APK="booruplane-${RELEASE_TAG}-android-arm64.apk"
+
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
+            "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" aligned.apk
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks release.keystore \
+              --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
+              --ks-key-alias "${ANDROID_KEY_ALIAS}" \
+              --key-pass "pass:${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}" \
+              --out "$OUT_APK" aligned.apk
+            rm -f release.keystore aligned.apk
+          elif ! "$BUILD_TOOLS/apksigner" verify "$RAW_APK" >/dev/null 2>&1; then
+            keytool -genkeypair -v -keystore debug-ci.keystore -storepass android -keypass android \
+              -alias booruplane-debug -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=BooruPlane CI,O=BooruPlane,C=US"
+            "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" aligned.apk
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks debug-ci.keystore --ks-pass pass:android \
+              --ks-key-alias booruplane-debug --key-pass pass:android \
+              --out "$OUT_APK" aligned.apk
+            rm -f debug-ci.keystore aligned.apk
+          else
+            cp "$RAW_APK" "$OUT_APK"
+          fi
+
+          "$BUILD_TOOLS/apksigner" verify "$OUT_APK"
+          unzip -l "$OUT_APK" | grep -q 'lib/arm64-v8a/libbooruplane_lib.so'
+
+      - name: Upload Android release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: booruplane-${{ env.RELEASE_TAG }}-android-arm64.apk
+
+  build-ios:
+    name: Build iOS arm64 IPA (unsigned)
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_call' && format('refs/tags/{0}', inputs.tag) || (github.event_name == 'workflow_dispatch' && github.sha || github.ref) }}
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+
+      - name: Setup Rust toolchain (iOS aarch64)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-ios-arm64
+
+      - name: Ensure xcodegen is available
+        shell: bash
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Install dependencies & build frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm --prefix ui install --frozen-lockfile
+          pnpm --prefix ui run build
+
+      - name: Initialize iOS project & build unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm tauri ios init --ci --skip-targets-install
+          pnpm tauri icon src-tauri/icons/icon.png
+          INFO_PLIST="$(find src-tauri/gen/apple -name 'Info.plist' -path '*_iOS*' | head -n 1)"
+          if [ -z "$INFO_PLIST" ]; then
+            INFO_PLIST="$(find src-tauri/gen/apple -name 'Info.plist' | head -n 1)"
+          fi
+          /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" "$INFO_PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$INFO_PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$INFO_PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :NSPhotoLibraryAddUsageDescription" "$INFO_PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryAddUsageDescription string 'BooruPlane saves downloaded images and videos to your Photos library.'" "$INFO_PLIST"
+
+          cd src-tauri/gen/apple
+          PROJ="$(ls -d *.xcodeproj | head -n 1)"
+          SCHEME="$(xcodebuild -project "$PROJ" -list | awk '/Schemes:/{f=1;next} f && NF{gsub(/^[ \t]+/, ""); print; exit}')"
+          xcodebuild \
+            -project "$PROJ" \
+            -scheme "$SCHEME" \
+            -configuration release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO
+          cd ../../..
+
+          APP_PATH="$(find src-tauri/gen/apple/build -name '*.app' -type d | grep -v '\.app/' | head -n 1)"
+          OUT_IPA="booruplane-${RELEASE_TAG}-ios-arm64-unsigned.ipa"
+          rm -rf Payload "$OUT_IPA"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry "$OUT_IPA" Payload
+          ls -lh "$OUT_IPA"
+
+      - name: Upload iOS release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ios
+          path: booruplane-${{ env.RELEASE_TAG }}-ios-arm64-unsigned.ipa
+
+  publish-release:
+    name: Publish Multi-Platform Release
+    runs-on: ubuntu-latest
+    needs: [build-windows, build-android, build-ios]
+    if: ${{ always() && needs.build-windows.result == 'success' }}
+    timeout-minutes: 10
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Download Windows release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: release-stage
+
+      - name: Download Android release artifact (if built)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android
+          path: release-stage
+
+      - name: Download iOS release artifact (if built)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: release-ios
+          path: release-stage
+
+      - name: Generate unified SHA256SUMS & release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-files
+          cp release-stage/booruplane-* release-files/
+          (
+            cd release-files
+            sha256sum booruplane-* | sort -k2 > ../SHA256SUMS.txt
+          )
+          cat SHA256SUMS.txt
+
+          cp release-stage/release-notes-base.md release-notes.md
+          printf '\n### Checksums (SHA-256)\n\n' >> release-notes.md
+          while read -r hash fname; do
+            printf -- '- `%s`: `%s`\n' "$fname" "$hash" >> release-notes.md
+          done < SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
@@ -225,5 +508,5 @@ jobs:
           make_latest: ${{ !contains(env.RELEASE_TAG, '-') }}
           fail_on_unmatched_files: true
           files: |
-            booruplane-${{ env.RELEASE_TAG }}-windows-x64.zip
+            release-files/booruplane-*
             SHA256SUMS.txt

@@ -527,6 +527,9 @@ pub fn default_ai_tags() -> Vec<String> {
 }
 
 pub fn default_download_dir() -> String {
+    if let Some(override_dir) = crate::secrets::app_data_dir_override() {
+        return override_dir.join("downloads").display().to_string();
+    }
     if let Ok(profile) = std::env::var("USERPROFILE")
         && !profile.trim().is_empty()
     {

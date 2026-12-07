@@ -72,6 +72,13 @@ export type LayoutMode = "masonry" | "grid";
 export type ThemeMode = "dark" | "light" | "system";
 export type LanguageCode = "ru" | "en";
 
+export interface RuntimeInfo {
+  platform: string;
+  is_mobile: boolean;
+  media_proxy_base: string | null;
+  media_proxy_token: string | null;
+}
+
 export interface SiteInfo {
   id: SiteId;
   name: string;

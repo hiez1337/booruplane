@@ -6,9 +6,21 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use uuid::Uuid;
 
 const DPAPI_FORMAT_V1: &str = "booruplane-dpapi-v1";
+
+static APP_DATA_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Sets the process-wide base data directory (used on mobile sandboxes via `app.path().app_data_dir()`).
+pub fn set_app_data_dir_override(dir: PathBuf) -> bool {
+    APP_DATA_DIR_OVERRIDE.set(dir).is_ok()
+}
+
+pub fn app_data_dir_override() -> Option<&'static PathBuf> {
+    APP_DATA_DIR_OVERRIDE.get()
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 struct DpapiEnvelope {
@@ -16,18 +28,37 @@ struct DpapiEnvelope {
     data_b64: String,
 }
 
-pub fn app_data_dir() -> Result<PathBuf> {
-    if let Ok(appdata) = std::env::var("APPDATA")
+fn resolve_app_data_dir(
+    override_dir: Option<&Path>,
+    appdata: Option<&str>,
+    home: Option<&str>,
+) -> Result<PathBuf> {
+    if let Some(dir) = override_dir {
+        return Ok(dir.to_path_buf());
+    }
+    if let Some(appdata) = appdata
         && !appdata.trim().is_empty()
     {
         return Ok(PathBuf::from(appdata).join("booruplane"));
     }
-    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"))
+    if let Some(home) = home
         && !home.trim().is_empty()
     {
         return Ok(PathBuf::from(home).join(".booruplane"));
     }
     anyhow::bail!("cannot resolve app data directory from APPDATA/USERPROFILE/HOME")
+}
+
+pub fn app_data_dir() -> Result<PathBuf> {
+    let appdata = std::env::var("APPDATA").ok();
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok();
+    resolve_app_data_dir(
+        APP_DATA_DIR_OVERRIDE.get().map(PathBuf::as_path),
+        appdata.as_deref(),
+        home.as_deref(),
+    )
 }
 
 pub fn secrets_path() -> Result<PathBuf> {
@@ -375,6 +406,11 @@ fn write_atomic_restricted(path: &Path, bytes: &[u8]) -> Result<()> {
     {
         win_sec::apply_strict_acl(parent, true)?;
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+    }
 
     let file_name = path
         .file_name()
@@ -385,7 +421,16 @@ fn write_atomic_restricted(path: &Path, bytes: &[u8]) -> Result<()> {
     let write_res = (|| -> Result<()> {
         #[cfg(windows)]
         let mut file = win_sec::open_restricted_temp_file(&tmp_path)?;
-        #[cfg(not(windows))]
+        #[cfg(unix)]
+        let mut file = {
+            use std::os::unix::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp_path)?
+        };
+        #[cfg(not(any(windows, unix)))]
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -401,6 +446,11 @@ fn write_atomic_restricted(path: &Path, bytes: &[u8]) -> Result<()> {
         #[cfg(windows)]
         {
             win_sec::apply_strict_acl(path, false)?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
         }
         Ok(())
     })();
@@ -712,5 +762,25 @@ mod tests {
             infer_rule34_user_id_from_cookies(legacy).as_deref(),
             Some("987654")
         );
+    }
+
+    #[test]
+    fn prefers_explicit_app_data_override_for_mobile_sandboxes() {
+        let sandbox = PathBuf::from("/data/user/0/app.booruplane.mobile/files");
+        let resolved = resolve_app_data_dir(
+            Some(&sandbox),
+            Some("C:\\Users\\Demo\\AppData\\Roaming"),
+            Some("C:\\Users\\Demo"),
+        )
+        .unwrap();
+        assert_eq!(resolved, sandbox);
+
+        let win = resolve_app_data_dir(
+            None,
+            Some("C:\\Users\\Demo\\AppData\\Roaming"),
+            Some("C:\\Users\\Demo"),
+        )
+        .unwrap();
+        assert_eq!(win, PathBuf::from("C:\\Users\\Demo\\AppData\\Roaming").join("booruplane"));
     }
 }

@@ -119,9 +119,9 @@ export function AuthModal() {
       open={authModalOpen}
       onClose={() => setAuthModalOpen(false)}
       labelledBy={titleId}
-      className="w-[560px]"
+      className="w-full max-w-[560px]"
     >
-      <div className="overflow-hidden rounded-modal border border-line-strong bg-panel shadow-pop">
+      <div className="max-h-[90dvh] overflow-y-auto rounded-modal border border-line-strong bg-panel shadow-pop">
         <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-ctl bg-raised text-fg">
@@ -144,7 +144,7 @@ export function AuthModal() {
         </div>
 
         {/* Current Auth Status Strip */}
-        <div className="grid grid-cols-3 gap-2 border-b border-line bg-canvas/60 px-5 py-3 text-[12px]">
+        <div className="grid grid-cols-1 gap-2 border-b border-line bg-canvas/60 px-5 py-3 text-[12px] sm:grid-cols-3">
           <div className="rounded-ctl bg-panel p-2">
             <div className="text-[11px] text-faint">{t.auth.statusApiKey}</div>
             <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[12px]">

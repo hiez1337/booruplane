@@ -10,6 +10,7 @@ import {
   normalizeBlacklistRule,
 } from "./lib/blacklist";
 import { applyThemeToDocument } from "./lib/theme";
+import { setRuntimeInfo } from "./lib/platform";
 import { isTauriEnv } from "./lib/url";
 import type {
   AccountSyncState,
@@ -405,18 +406,32 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (get().initialized) return;
     set({ initialized: true });
 
-    const [sites, settings, authStatus, secretsPath, collections, history, saved, downloads, cacheStats] =
-      await Promise.all([
-        api.getSites().catch(() => []),
-        api.getSettings().catch(() => INITIAL_SETTINGS),
-        api.getAuthStatus("rule34").catch(() => null),
-        api.getSecretsFilePath().catch(() => ""),
-        api.listCollections().catch(() => []),
-        api.listSearchHistory().catch(() => []),
-        api.listSavedSearches().catch(() => []),
-        api.listDownloads().catch(() => []),
-        api.getCacheStats().catch(() => null),
-      ]);
+    const [
+      runtimeInfo,
+      sites,
+      settings,
+      authStatus,
+      secretsPath,
+      collections,
+      history,
+      saved,
+      downloads,
+      cacheStats,
+    ] = await Promise.all([
+      api.getRuntimeInfo().catch(() => null),
+      api.getSites().catch(() => []),
+      api.getSettings().catch(() => INITIAL_SETTINGS),
+      api.getAuthStatus("rule34").catch(() => null),
+      api.getSecretsFilePath().catch(() => ""),
+      api.listCollections().catch(() => []),
+      api.listSearchHistory().catch(() => []),
+      api.listSavedSearches().catch(() => []),
+      api.listDownloads().catch(() => []),
+      api.getCacheStats().catch(() => null),
+    ]);
+    if (runtimeInfo) {
+      setRuntimeInfo(runtimeInfo);
+    }
 
     applyThemeToDocument(settings.theme);
 
@@ -733,7 +748,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   setColumns: (n) => {
-    const clamped = Math.max(2, Math.min(8, Math.round(n)));
+    const clamped = Math.max(1, Math.min(8, Math.round(n)));
     set({ columns: clamped });
     const next = { ...get().settings, columns: clamped };
     set({ settings: next });

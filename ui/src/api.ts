@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { isMobilePlatform } from "./lib/platform";
 import { isTauriEnv, parseSafeHttpsUrl } from "./lib/url";
 import type {
   AccountOptionsSnapshot,
@@ -12,6 +12,7 @@ import type {
   Post,
   PostComment,
   PreferredCdnLocation,
+  RuntimeInfo,
   SavedSearch,
   SearchHistoryItem,
   SearchQuery,
@@ -79,6 +80,19 @@ const FALLBACK_SITES: SiteInfo[] = [
 ];
 
 export const api = {
+  getRuntimeInfo: async (): Promise<RuntimeInfo> => {
+    if (!isTauriEnv()) {
+      const mobile = isMobilePlatform();
+      return {
+        platform: mobile ? "mobile-web" : "windows",
+        is_mobile: mobile,
+        media_proxy_base: null,
+        media_proxy_token: null,
+      };
+    }
+    return invoke<RuntimeInfo>("get_runtime_info");
+  },
+
   getSites: async (): Promise<SiteInfo[]> => {
     if (!isTauriEnv()) return FALLBACK_SITES;
     return invoke<SiteInfo[]>("get_sites");
@@ -322,12 +336,23 @@ export const api = {
   },
 
   openDownloadFolder: async (customPath?: string): Promise<void> => {
-    if (!isTauriEnv()) return;
+    if (!isTauriEnv() || isMobilePlatform()) return;
     await invoke<void>("open_download_folder", { customPath: customPath ?? null });
   },
 
+  saveDownloadToGallery: async (taskId: string): Promise<string> => {
+    if (!isTauriEnv()) return "";
+    return invoke<string>("save_download_to_gallery", { taskId });
+  },
+
+  shareDownload: async (taskId: string): Promise<void> => {
+    if (!isTauriEnv()) return;
+    await invoke<void>("share_download", { taskId });
+  },
+
   pickFolder: async (defaultPath?: string): Promise<string | null> => {
-    if (!isTauriEnv()) return null;
+    if (!isTauriEnv() || isMobilePlatform()) return null;
+    const { open: openDialog } = await import("@tauri-apps/plugin-dialog");
     const selected = await openDialog({
       directory: true,
       multiple: false,

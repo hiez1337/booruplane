@@ -16,9 +16,12 @@ const ru = {
     planned: "Скоро",
     collapseSidebar: "Свернуть панель",
     expandSidebar: "Развернуть панель",
+    menu: "Меню",
   },
   topbar: {
     searchPlaceholder: "Теги (пробел = И, -тег = исключить, Tab = автодополнение)...",
+    searchPlaceholderCompact: "Поиск по тегам...",
+    filters: "Фильтры",
     searchClear: "Очистить поиск",
     saveSearch: "Сохранить поиск",
     authConnected: "Авторизован",
@@ -145,6 +148,9 @@ const ru = {
     fullscreen: "На весь экран",
     exitFullscreen: "Выйти из полноэкранного режима",
     loadFailed: "Не удалось загрузить видео",
+    iosWebmUnsupported:
+      "Формат WebM не поддерживается встроенным плеером iOS (WKWebView). Скачайте файл или откройте во внешнем плеере.",
+    downloadVideo: "Скачать видео",
   },
   auth: {
     title: "Авторизация Rule34.xxx",
@@ -205,6 +211,9 @@ const ru = {
     openInFeed: "К посту в ленте",
     openPreview: "Открыть просмотр",
     postNotFound: "Пост не найден или удалён на сайте",
+    saveToGallery: "В Галерею",
+    share: "Поделиться",
+    savedToGalleryToast: "Сохранено в Галерею",
   },
   history: {
     historyTitle: "История поиска",
@@ -264,6 +273,8 @@ const ru = {
     hoverPreview: "Превью видео при наведении в ленте",
     downloads: "Загрузки",
     downloadDir: "Папка загрузок",
+    mobileDownloadsHint:
+      "На Android и iOS файлы сохраняются в локальное хранилище приложения. После загрузки их можно отправить в Галерею или «Поделиться» в разделе Загрузки.",
     chooseFolder: "Выбрать",
     filenameTemplate: "Шаблон имени файла",
     filenameVars: "Доступно: {site} {id} {md5} {ext} {rating} {artist} {width} {height}",
@@ -483,9 +494,12 @@ const en: I18nDict = {
     planned: "Planned",
     collapseSidebar: "Collapse sidebar",
     expandSidebar: "Expand sidebar",
+    menu: "Menu",
   },
   topbar: {
     searchPlaceholder: "Tags (space = AND, -tag = exclude, Tab = autocomplete)...",
+    searchPlaceholderCompact: "Search tags...",
+    filters: "Filters",
     searchClear: "Clear search",
     saveSearch: "Save search",
     authConnected: "Authenticated",
@@ -610,6 +624,9 @@ const en: I18nDict = {
     fullscreen: "Fullscreen",
     exitFullscreen: "Exit fullscreen",
     loadFailed: "Failed to load video",
+    iosWebmUnsupported:
+      "WebM playback is not supported natively in iOS WKWebView. Download the file or share it to an external player.",
+    downloadVideo: "Download video",
   },
   auth: {
     title: "Rule34.xxx Authentication",
@@ -670,6 +687,9 @@ const en: I18nDict = {
     openInFeed: "View in feed",
     openPreview: "Open viewer",
     postNotFound: "Post not found or removed on site",
+    saveToGallery: "Save to Gallery",
+    share: "Share",
+    savedToGalleryToast: "Saved to Gallery",
   },
   history: {
     historyTitle: "Search History",
@@ -729,6 +749,8 @@ const en: I18nDict = {
     hoverPreview: "Play muted preview on card hover",
     downloads: "Downloads",
     downloadDir: "Download folder",
+    mobileDownloadsHint:
+      "On Android and iOS files are stored inside the app sandbox. Use Save to Gallery or Share on completed items in Downloads.",
     chooseFolder: "Browse",
     filenameTemplate: "Filename template",
     filenameVars: "Variables: {site} {id} {md5} {ext} {rating} {artist} {width} {height}",

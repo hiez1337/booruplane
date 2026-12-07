@@ -20,6 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createPortal } from "react-dom";
 import { api } from "../api";
 import { getDict } from "../i18n";
+import { useIsMobileLayout } from "../lib/platform";
 import { parseSafeHttpsUrl } from "../lib/url";
 import { useAppStore, type LightboxSource } from "../store";
 import type { Post } from "../types";
@@ -77,6 +78,7 @@ function isEditableElement(el: HTMLElement | null): el is HTMLInputElement | HTM
 }
 
 export function ContextMenuHost() {
+  const isMobileLayout = useIsMobileLayout();
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [pos, setPos] = useState({ left: 0, top: 0 });
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -400,12 +402,14 @@ export function ContextMenuHost() {
         // ignore if unsupported
       }
     }
-    const rect = el.getBoundingClientRect();
-    const pad = 8;
-    setPos({
-      left: Math.min(Math.max(pad, menu.x), Math.max(pad, window.innerWidth - rect.width - pad)),
-      top: Math.min(Math.max(pad, menu.y), Math.max(pad, window.innerHeight - rect.height - pad)),
-    });
+    if (!isMobileLayout) {
+      const rect = el.getBoundingClientRect();
+      const pad = 8;
+      setPos({
+        left: Math.min(Math.max(pad, menu.x), Math.max(pad, window.innerWidth - rect.width - pad)),
+        top: Math.min(Math.max(pad, menu.y), Math.max(pad, window.innerHeight - rect.height - pad)),
+      });
+    }
     return () => {
       if (typeof el.hidePopover === "function") {
         try {
@@ -415,7 +419,7 @@ export function ContextMenuHost() {
         }
       }
     };
-  }, [menu]);
+  }, [menu, isMobileLayout]);
 
   const flatItems = menu ? menu.groups.flatMap((g) => g.items).filter((i) => !i.disabled) : [];
 
@@ -469,8 +473,21 @@ export function ContextMenuHost() {
       ref={menuRef}
       {...({ popover: "manual" } as Record<string, string>)}
       role="menu"
-      style={{ left: pos.left, top: pos.top }}
-      className="bp-popover-layer fixed z-[220] min-w-[230px] max-w-[310px] select-none rounded-card border border-line-strong bg-panel p-1.5 shadow-pop"
+      style={
+        isMobileLayout
+          ? {
+              left: 8,
+              right: 8,
+              bottom: "max(8px, var(--safe-bottom))",
+              top: "auto",
+            }
+          : { left: pos.left, top: pos.top }
+      }
+      className={
+        isMobileLayout
+          ? "bp-popover-layer fixed z-[220] max-h-[72dvh] overflow-y-auto select-none rounded-modal border border-line-strong bg-panel p-2 shadow-pop"
+          : "bp-popover-layer fixed z-[220] min-w-[230px] max-w-[310px] select-none rounded-card border border-line-strong bg-panel p-1.5 shadow-pop"
+      }
     >
       {menu.groups.map((group, gIdx) => (
         <div key={group.id}>
@@ -503,7 +520,9 @@ export function ContextMenuHost() {
                     setMenu(null);
                     void item.onSelect();
                   }}
-                  className={`flex w-full items-center justify-between gap-3 rounded-ctl px-2.5 py-1.5 text-left text-[12px] font-medium transition-colors ${toneCls} ${
+                  className={`flex w-full items-center justify-between gap-3 rounded-ctl px-2.5 text-left font-medium transition-colors ${
+                    isMobileLayout ? "min-h-[42px] py-2 text-[13px]" : "py-1.5 text-[12px]"
+                  } ${toneCls} ${
                     isFocused ? "bg-hover text-fg" : ""
                   }`}
                 >

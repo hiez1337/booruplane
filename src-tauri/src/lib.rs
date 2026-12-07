@@ -1,5 +1,9 @@
+mod auth_bridge;
+#[cfg(desktop)]
 mod login_window;
 mod media_proxy;
+#[cfg(mobile)]
+mod mobile_auth;
 
 use booru_core::adapters::rule34::Rule34Adapter;
 use booru_core::adapters::{normalize_blacklist_rule, split_syncable_blacklist};
@@ -8,19 +12,28 @@ use booru_core::db::Database;
 use booru_core::download::DownloadManager;
 use booru_core::models::{
     AccountOptionsSnapshot, AccountSyncState, AppSettings, AuthStatus, CacheStats, Collection,
-    DownloadTask, FavoriteResult, Post, PostComment, PreferredCdnLocation, SavedSearch,
-    SearchHistoryItem, SearchQuery, SearchResult, SiteId, SiteInfo, TagSuggestion,
+    DownloadStatus, DownloadTask, FavoriteResult, Post, PostComment, PreferredCdnLocation,
+    SavedSearch, SearchHistoryItem, SearchQuery, SearchResult, SiteId, SiteInfo, TagSuggestion,
 };
 use booru_core::secrets::{
     db_path, media_cache_dir, parse_rule34_credential_string, secrets_path, SecretStore,
 };
 use booru_core::security::{merge_rule34_cdn_cookies, validate_external_url};
 use booru_core::{adapter_for, build_http_client, build_streaming_client, list_sites};
-use std::path::PathBuf;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{RwLock, Semaphore};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RuntimeInfo {
+    pub platform: String,
+    pub is_mobile: bool,
+    pub media_proxy_base: Option<String>,
+    pub media_proxy_token: Option<String>,
+}
 
 pub struct AppState {
     pub api_client: Arc<RwLock<reqwest::Client>>,
@@ -31,6 +44,12 @@ pub struct AppState {
     pub cache: Arc<MediaCache>,
     pub downloads: Arc<DownloadManager>,
     pub strip_semaphore: Arc<Semaphore>,
+    pub runtime_info: RuntimeInfo,
+}
+
+#[tauri::command]
+async fn get_runtime_info(state: State<'_, AppState>) -> Result<RuntimeInfo, String> {
+    Ok(state.runtime_info.clone())
 }
 
 #[tauri::command]
@@ -165,7 +184,7 @@ async fn clear_credentials(
         store.status(site)
     };
     if site == SiteId::Rule34 {
-        login_window::clear_rule34_webview_session(&app).await;
+        auth_bridge::clear_rule34_webview_session(&app).await;
     }
     let _ = app.emit("booru:auth-updated", &status);
     Ok(status)
@@ -177,12 +196,12 @@ async fn open_login_window(
     open_options: bool,
     verify_favorites_uid: Option<String>,
 ) -> Result<(), String> {
-    login_window::open_rule34_login_window(app, open_options, verify_favorites_uid)
+    auth_bridge::open_rule34_login_window(app, open_options, verify_favorites_uid)
 }
 
 #[tauri::command]
 async fn sync_login_window_cookies(app: AppHandle) -> Result<AuthStatus, String> {
-    login_window::sync_cookies_from_login_window(&app).await
+    auth_bridge::sync_cookies_from_login_window(&app).await
 }
 
 // --- Site Favorites ---
@@ -212,9 +231,9 @@ async fn get_site_favorites(
         })?;
 
     if site == SiteId::Rule34 {
-        // Use the native Edge WebView2 session worker (shares profile/proxy/cf_clearance/TLS with login window)
+        // Use the native platform WebView session worker (shares cookies/TLS with login view)
         // so Cloudflare does not reject reqwest with HTTP 403, then hydrate full media via api.rule34.xxx.
-        match login_window::fetch_rule34_favorites_via_webview(&app, &effective_uid, page).await {
+        match auth_bridge::fetch_rule34_favorites_via_webview(&app, &effective_uid, page).await {
             Ok((thumbs, has_more)) => {
                 return Rule34Adapter::new()
                     .hydrate_favorite_thumbs(&client, creds.as_ref(), thumbs, has_more, page)
@@ -249,7 +268,7 @@ async fn add_site_favorite(
     post_id: u64,
 ) -> Result<FavoriteResult, String> {
     if site == SiteId::Rule34
-        && let Ok(res) = login_window::add_rule34_favorite_via_webview(&app, post_id).await
+        && let Ok(res) = auth_bridge::add_rule34_favorite_via_webview(&app, post_id).await
     {
         return Ok(res);
     }
@@ -273,7 +292,7 @@ async fn remove_site_favorite(
     post_id: u64,
 ) -> Result<FavoriteResult, String> {
     if site == SiteId::Rule34
-        && let Ok(res) = login_window::remove_rule34_favorite_via_webview(&app, post_id).await
+        && let Ok(res) = auth_bridge::remove_rule34_favorite_via_webview(&app, post_id).await
     {
         return Ok(res);
     }
@@ -464,42 +483,154 @@ async fn clear_finished_downloads(state: State<'_, AppState>) -> Result<(), Stri
         .map_err(|e| e.to_string())
 }
 
+#[cfg_attr(not(mobile), allow(dead_code))]
+fn mime_type_for_filename(filename: &str) -> &'static str {
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        _ => "application/octet-stream",
+    }
+}
+
+#[tauri::command]
+async fn save_download_to_gallery(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<String, String> {
+    let task = state
+        .downloads
+        .list_tasks()
+        .await
+        .into_iter()
+        .find(|t| t.id == task_id)
+        .ok_or_else(|| "Загрузка не найдена".to_string())?;
+    if task.status != DownloadStatus::Completed {
+        return Err("Файл ещё не завершил загрузку".to_string());
+    }
+    if !Path::new(&task.target_path).is_file() {
+        return Err("Загруженный файл не найден на устройстве".to_string());
+    }
+
+    #[cfg(mobile)]
+    {
+        use tauri_plugin_booru_mobile::{BooruMobileExt, SaveGalleryRequest};
+        let res = app
+            .booru_mobile()
+            .save_media_to_gallery(SaveGalleryRequest {
+                file_path: task.target_path.clone(),
+                filename: task.filename.clone(),
+                mime_type: mime_type_for_filename(&task.filename).to_string(),
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(res.saved_location)
+    }
+    #[cfg(desktop)]
+    {
+        let _ = app;
+        Ok(task.target_path)
+    }
+}
+
+#[tauri::command]
+async fn share_download(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<(), String> {
+    let task = state
+        .downloads
+        .list_tasks()
+        .await
+        .into_iter()
+        .find(|t| t.id == task_id)
+        .ok_or_else(|| "Загрузка не найдена".to_string())?;
+    if task.status != DownloadStatus::Completed {
+        return Err("Файл ещё не завершил загрузку".to_string());
+    }
+    if !Path::new(&task.target_path).is_file() {
+        return Err("Загруженный файл не найден на устройстве".to_string());
+    }
+
+    #[cfg(mobile)]
+    {
+        use tauri_plugin_booru_mobile::{BooruMobileExt, ShareFileRequest};
+        app.booru_mobile()
+            .share_file(ShareFileRequest {
+                file_path: task.target_path,
+                mime_type: mime_type_for_filename(&task.filename).to_string(),
+            })
+            .await
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(desktop)]
+    {
+        let parent = Path::new(&task.target_path)
+            .parent()
+            .unwrap_or_else(|| Path::new(&task.target_path))
+            .display()
+            .to_string();
+        app.opener()
+            .open_path(parent, None::<&str>)
+            .map_err(|e| e.to_string())
+    }
+}
+
 #[tauri::command]
 async fn open_download_folder(
     app: AppHandle,
     state: State<'_, AppState>,
     custom_path: Option<String>,
 ) -> Result<(), String> {
-    let settings = state.settings.read().await.clone();
-    let base_dir = PathBuf::from(settings.download_dir.trim());
-    let _ = std::fs::create_dir_all(&base_dir);
-    let canonical_base = std::fs::canonicalize(&base_dir).unwrap_or(base_dir);
+    #[cfg(mobile)]
+    {
+        let _ = (app, state, custom_path);
+        Err("На мобильных используйте кнопки «В Галерею» или «Поделиться» у загруженного файла."
+            .to_string())
+    }
+    #[cfg(desktop)]
+    {
+        let settings = state.settings.read().await.clone();
+        let base_dir = PathBuf::from(settings.download_dir.trim());
+        let _ = std::fs::create_dir_all(&base_dir);
+        let canonical_base = std::fs::canonicalize(&base_dir).unwrap_or(base_dir);
 
-    let target_dir = match custom_path.filter(|s| !s.trim().is_empty()) {
-        Some(raw) => {
-            let candidate = PathBuf::from(raw.trim());
-            let canonical = std::fs::canonicalize(&candidate)
-                .map_err(|_| "Указанная папка загрузок не существует".to_string())?;
-            if !canonical.is_dir() || !canonical.starts_with(&canonical_base) {
-                return Err(
-                    "Можно открывать только папки внутри каталога загрузок"
-                        .to_string(),
-                );
+        let target_dir = match custom_path.filter(|s| !s.trim().is_empty()) {
+            Some(raw) => {
+                let candidate = PathBuf::from(raw.trim());
+                let canonical = std::fs::canonicalize(&candidate)
+                    .map_err(|_| "Указанная папка загрузок не существует".to_string())?;
+                if !canonical.is_dir() || !canonical.starts_with(&canonical_base) {
+                    return Err(
+                        "Можно открывать только папки внутри каталога загрузок".to_string(),
+                    );
+                }
+                canonical
             }
-            canonical
-        }
-        None => canonical_base,
-    };
+            None => canonical_base,
+        };
 
-    let open_str = target_dir.display().to_string();
-    let clean_path = open_str
-        .strip_prefix(r"\\?\")
-        .unwrap_or(&open_str)
-        .to_string();
+        let open_str = target_dir.display().to_string();
+        let clean_path = open_str
+            .strip_prefix(r"\\?\")
+            .unwrap_or(&open_str)
+            .to_string();
 
-    app.opener()
-        .open_path(clean_path, None::<&str>)
-        .map_err(|e| e.to_string())
+        app.opener()
+            .open_path(clean_path, None::<&str>)
+            .map_err(|e| e.to_string())
+    }
 }
 
 // --- Settings, Account Options Sync & Cache ---
@@ -514,7 +645,7 @@ async fn save_settings(
     state: State<'_, AppState>,
     mut settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    settings.columns = settings.columns.clamp(2, 8);
+    settings.columns = settings.columns.clamp(1, 8);
     settings.download_concurrency = settings.download_concurrency.clamp(1, 8);
     settings.cache_max_mb = settings.cache_max_mb.clamp(32, 32768);
     settings.video_auto_skip_secs = settings.video_auto_skip_secs.min(300);
@@ -601,7 +732,7 @@ async fn fetch_account_options(
         });
     }
 
-    match login_window::fetch_rule34_account_options_via_webview(&app).await {
+    match auth_bridge::fetch_rule34_account_options_via_webview(&app).await {
         Ok(snap) => Ok(snap),
         Err(_) => {
             let client = state.api_client.read().await.clone();
@@ -664,7 +795,7 @@ async fn sync_account_blacklist(
     let capped: Vec<&str> = syncable.iter().take(100).map(String::as_str).collect();
     let remote_text = capped.join(" ");
 
-    match login_window::save_rule34_account_options_via_webview(&app, Some(&remote_text), None)
+    match auth_bridge::save_rule34_account_options_via_webview(&app, Some(&remote_text), None)
         .await
     {
         Ok(mut snap) => {
@@ -721,7 +852,7 @@ async fn sync_account_cdn(
         });
     }
 
-    match login_window::save_rule34_account_options_via_webview(&app, None, Some(preferred_cdn))
+    match auth_bridge::save_rule34_account_options_via_webview(&app, None, Some(preferred_cdn))
         .await
     {
         Ok(mut snap) => {
@@ -765,62 +896,127 @@ async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let db_file = db_path().expect("failed resolving database path");
-    let db = Arc::new(Database::open(&db_file).expect("failed opening SQLite database"));
-    let settings = db.load_settings().unwrap_or_default();
+    let mut builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
 
-    let proxy_opt = {
-        let p = settings.proxy_url.trim();
-        if p.is_empty() {
-            None
-        } else {
-            Some(p)
-        }
-    };
+    #[cfg(desktop)]
+    {
+        builder = builder
+            .plugin(tauri_plugin_dialog::init())
+            .on_window_event(|window, event| {
+                if window.label() == "main"
+                    && matches!(
+                        event,
+                        tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
+                    )
+                {
+                    auth_bridge::close_all_helper_windows(window.app_handle());
+                }
+            });
+    }
 
-    let api_client = build_http_client(proxy_opt)
-        .or_else(|_| build_http_client(None))
-        .expect("failed creating API client");
-    let stream_client = build_streaming_client(proxy_opt)
-        .or_else(|_| build_streaming_client(None))
-        .expect("failed creating streaming client");
+    #[cfg(mobile)]
+    {
+        builder = builder.plugin(tauri_plugin_booru_mobile::init());
+    }
 
-    let secrets = SecretStore::load().unwrap_or_default();
-    let cache_dir = media_cache_dir().expect("failed resolving media cache dir");
-    let cache = Arc::new(
-        MediaCache::new(cache_dir, settings.cache_max_mb).expect("failed initializing media cache"),
-    );
-
-    let history = db.list_download_history().unwrap_or_default();
-    let downloads = Arc::new(DownloadManager::new(history, settings.download_concurrency));
-
-    tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
-        .on_window_event(|window, event| {
-            if window.label() == "main"
-                && matches!(
-                    event,
-                    tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
-                )
-            {
-                login_window::close_all_helper_windows(window.app_handle());
-            }
-        })
+    builder
         .register_asynchronous_uri_scheme_protocol("booru-media", |ctx, request, responder| {
             media_proxy::handle_media_protocol(ctx.app_handle().clone(), request, responder);
         })
-        .manage(AppState {
-            api_client: Arc::new(RwLock::new(api_client)),
-            stream_client: Arc::new(RwLock::new(stream_client)),
-            secrets: Arc::new(RwLock::new(secrets)),
-            settings: Arc::new(RwLock::new(settings)),
-            db,
-            cache,
-            downloads,
-            strip_semaphore: Arc::new(Semaphore::new(4)),
+        .setup(|app| {
+            #[cfg(mobile)]
+            {
+                let data_dir = app
+                    .path()
+                    .app_data_dir()
+                    .map_err(|e| std::io::Error::other(format!("failed resolving app_data_dir: {e}")))?;
+                let _ = std::fs::create_dir_all(&data_dir);
+                booru_core::secrets::set_app_data_dir_override(data_dir);
+            }
+
+            let db_file = db_path().expect("failed resolving database path");
+            let db = Arc::new(Database::open(&db_file).expect("failed opening SQLite database"));
+            #[cfg_attr(not(mobile), allow(unused_mut))]
+            let mut settings = db.load_settings().unwrap_or_default();
+
+            #[cfg(mobile)]
+            {
+                let mobile_dl = booru_core::models::default_download_dir();
+                if settings.download_dir.trim().is_empty()
+                    || settings.download_dir.contains('\\')
+                    || settings.download_dir.starts_with("Downloads/")
+                {
+                    settings.download_dir = mobile_dl;
+                    let _ = db.save_settings(&settings);
+                }
+                let _ = std::fs::create_dir_all(PathBuf::from(settings.download_dir.trim()));
+            }
+
+            let proxy_opt = {
+                let p = settings.proxy_url.trim();
+                if p.is_empty() { None } else { Some(p) }
+            };
+
+            let api_client = build_http_client(proxy_opt)
+                .or_else(|_| build_http_client(None))
+                .expect("failed creating API client");
+            let stream_client = build_streaming_client(proxy_opt)
+                .or_else(|_| build_streaming_client(None))
+                .expect("failed creating streaming client");
+
+            let secrets = SecretStore::load().unwrap_or_default();
+            let cache_dir = media_cache_dir().expect("failed resolving media cache dir");
+            let cache = Arc::new(
+                MediaCache::new(cache_dir, settings.cache_max_mb)
+                    .expect("failed initializing media cache"),
+            );
+
+            let history = db.list_download_history().unwrap_or_default();
+            let downloads = Arc::new(DownloadManager::new(history, settings.download_concurrency));
+
+            #[cfg(mobile)]
+            let runtime_info = {
+                let (media_proxy_base, media_proxy_token) =
+                    match tauri::async_runtime::block_on(media_proxy::start_loopback_proxy(
+                        app.handle().clone(),
+                    )) {
+                        Ok((port, token)) => (
+                            Some(format!("http://127.0.0.1:{port}/proxy")),
+                            Some(token),
+                        ),
+                        Err(_) => (None, None),
+                    };
+                RuntimeInfo {
+                    platform: std::env::consts::OS.to_string(),
+                    is_mobile: true,
+                    media_proxy_base,
+                    media_proxy_token,
+                }
+            };
+
+            #[cfg(desktop)]
+            let runtime_info = RuntimeInfo {
+                platform: std::env::consts::OS.to_string(),
+                is_mobile: false,
+                media_proxy_base: None,
+                media_proxy_token: None,
+            };
+
+            app.manage(AppState {
+                api_client: Arc::new(RwLock::new(api_client)),
+                stream_client: Arc::new(RwLock::new(stream_client)),
+                secrets: Arc::new(RwLock::new(secrets)),
+                settings: Arc::new(RwLock::new(settings)),
+                db,
+                cache,
+                downloads,
+                strip_semaphore: Arc::new(Semaphore::new(4)),
+                runtime_info,
+            });
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            get_runtime_info,
             get_sites,
             search_posts,
             get_post_detail,
@@ -854,6 +1050,8 @@ pub fn run() {
             retry_download,
             clear_finished_downloads,
             open_download_folder,
+            save_download_to_gallery,
+            share_download,
             get_settings,
             save_settings,
             fetch_account_options,
@@ -865,4 +1063,20 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running BooruPlane");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn infers_media_mime_types_for_mobile_export() {
+        assert_eq!(mime_type_for_filename("rule34_1_abc.JPG"), "image/jpeg");
+        assert_eq!(mime_type_for_filename("art.png"), "image/png");
+        assert_eq!(mime_type_for_filename("anim.gif"), "image/gif");
+        assert_eq!(mime_type_for_filename("clip.mp4"), "video/mp4");
+        assert_eq!(mime_type_for_filename("clip.webm"), "video/webm");
+        assert_eq!(mime_type_for_filename("clip.mov"), "video/quicktime");
+        assert_eq!(mime_type_for_filename("blob.bin"), "application/octet-stream");
+    }
 }

@@ -1,0 +1,21 @@
+[package]
+name = "tauri-plugin-booru-mobile"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+links = "tauri-plugin-booru-mobile"
+description = "Native Android/iOS WebView auth, session worker, and media export plugin for BooruPlane"
+
+[lib]
+name = "tauri_plugin_booru_mobile"
+path = "src/lib.rs"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", default-features = false }
+thiserror = "2"

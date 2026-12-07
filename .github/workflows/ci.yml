@@ -62,7 +62,7 @@ jobs:
           echo "$CHANGED"
 
           frontend=false
-          if printf '%s\n' "$CHANGED" | grep -Eq '^(ui/|scripts/|src-tauri/tauri\.conf\.json$|src-tauri/capabilities/|crates/booru-core/src/models\.rs$|package\.json$|pnpm-lock\.yaml$|\.github/workflows/ci\.yml$)'; then
+          if printf '%s\n' "$CHANGED" | grep -Eq '^(ui/|scripts/|src-tauri/tauri(\.[a-z]+)?\.conf\.json$|src-tauri/capabilities/|crates/booru-core/src/models\.rs$|package\.json$|pnpm-lock\.yaml$|\.github/workflows/ci\.yml$)'; then
             frontend=true
           fi
 
