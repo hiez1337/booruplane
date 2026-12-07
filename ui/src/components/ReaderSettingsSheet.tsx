@@ -1,4 +1,5 @@
 import { BookOpen, ScrollText, X } from "lucide-react";
+import type { CSSProperties } from "react";
 import { getDict } from "../i18n";
 import { isMobilePlatform } from "../lib/platform";
 import type {
@@ -6,6 +7,7 @@ import type {
   ReaderBgMode,
   ReaderDirection,
   ReaderFitMode,
+  ReaderPreloadCount,
   ReaderPrefs,
   ReaderViewMode,
   ReaderWebGap,
@@ -87,11 +89,21 @@ export function ReaderSettingsSheet({
     { id: "gray", label: t.lightbox.bgGray, swatch: "bg-[#1c1d21] border-white/20" },
   ];
 
-  const webWidths: { value: number; label: string }[] = [
-    { value: 0, label: t.lightbox.webWidthFull },
-    { value: 960, label: "960px" },
-    { value: 760, label: "760px" },
+  const preloadOptions: { value: ReaderPreloadCount; label: string }[] = [
+    { value: 0, label: t.lightbox.preloadOff },
+    { value: 3, label: "3" },
+    { value: 5, label: "5" },
+    { value: 10, label: "10" },
   ];
+
+  const widthMin = isMobileLayout ? 75 : 35;
+  const widthMax = 100;
+  const widthVal = isMobileLayout ? prefs.webWidthPctMobile : prefs.webWidthPctDesktop;
+  const widthSliderStyle = {
+    "--attr-min": widthMin,
+    "--attr-max": widthMax,
+    "--control-value": widthVal,
+  } as CSSProperties;
 
   return (
     <div
@@ -114,7 +126,7 @@ export function ReaderSettingsSheet({
         className={
           isMobileLayout
             ? "flex max-h-[82dvh] w-full flex-col rounded-t-modal border-t border-line-strong bg-panel shadow-pop"
-            : "flex max-h-[84dvh] w-[350px] flex-col rounded-modal border border-line-strong bg-panel shadow-pop"
+            : "flex max-h-[84dvh] w-[360px] flex-col rounded-modal border border-line-strong bg-panel shadow-pop"
         }
       >
         {isMobileLayout && (
@@ -164,7 +176,6 @@ export function ReaderSettingsSheet({
 
           {prefs.mode === "paged" ? (
             <>
-              {/* Direction */}
               <div className="space-y-1.5">
                 <div className="text-[11px] font-medium uppercase tracking-wider text-faint">
                   {t.lightbox.direction}
@@ -187,7 +198,6 @@ export function ReaderSettingsSheet({
                 </div>
               </div>
 
-              {/* Fit Mode */}
               <div className="space-y-1.5">
                 <div className="text-[11px] font-medium uppercase tracking-wider text-faint">
                   {t.lightbox.fitMode}
@@ -209,54 +219,76 @@ export function ReaderSettingsSheet({
               </div>
             </>
           ) : (
-            <>
-              {/* Webtoon Gap */}
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-medium uppercase tracking-wider text-faint">
-                  {t.lightbox.webGapLabel}
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 rounded-ctl bg-canvas p-1">
-                  {gaps.map((g) => (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() => onUpdate({ webGap: g.id })}
-                      className={`min-h-[36px] rounded-pill px-2 py-1 text-[12px] font-medium transition-colors ${
-                        prefs.webGap === g.id ? "bg-active text-fg" : "text-muted hover:text-fg"
-                      }`}
-                    >
-                      {g.label}
-                    </button>
-                  ))}
-                </div>
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium uppercase tracking-wider text-faint">
+                {t.lightbox.webGapLabel}
               </div>
-
-              {/* Webtoon Width (most useful on tablets / desktop) */}
-              {!isMobileLayout && (
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-faint">
-                    {t.lightbox.webWidthLabel}
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5 rounded-ctl bg-canvas p-1">
-                    {webWidths.map((w) => (
-                      <button
-                        key={w.value}
-                        type="button"
-                        onClick={() => onUpdate({ webMaxWidthPx: w.value })}
-                        className={`min-h-[34px] rounded-pill px-2 py-1 text-[11.5px] font-medium transition-colors ${
-                          prefs.webMaxWidthPx === w.value
-                            ? "bg-active text-fg"
-                            : "text-muted hover:text-fg"
-                        }`}
-                      >
-                        {w.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
+              <div className="grid grid-cols-2 gap-1.5 rounded-ctl bg-canvas p-1">
+                {gaps.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => onUpdate({ webGap: g.id })}
+                    className={`min-h-[36px] rounded-pill px-2 py-1 text-[12px] font-medium transition-colors ${
+                      prefs.webGap === g.id ? "bg-active text-fg" : "text-muted hover:text-fg"
+                    }`}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
+
+          {/* Smooth Webtoon & Tall Strip Column Width Slider (separate PC & Mobile ranges) */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-faint">
+              <span>{t.lightbox.webWidthLabel}</span>
+              <span className="tnum font-mono text-[12px] text-fg">{widthVal}%</span>
+            </div>
+            <div className="rounded-ctl bg-canvas px-3 py-1">
+              <input
+                type="range"
+                min={widthMin}
+                max={widthMax}
+                step={5}
+                value={widthVal}
+                aria-label={t.lightbox.webWidthLabel}
+                aria-valuetext={`${widthVal}%`}
+                style={widthSliderStyle}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (!Number.isFinite(v)) return;
+                  if (isMobileLayout) onUpdate({ webWidthPctMobile: v });
+                  else onUpdate({ webWidthPctDesktop: v });
+                }}
+                className="bp-reader-slider"
+              />
+            </div>
+          </div>
+
+          {/* Preload Ahead Count (0 / 3 / 5 / 10) */}
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-medium uppercase tracking-wider text-faint">
+              {t.lightbox.preloadLabel}
+            </div>
+            <div className="grid grid-cols-4 gap-1 rounded-ctl bg-canvas p-1">
+              {preloadOptions.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => onUpdate({ preloadAhead: opt.value })}
+                  className={`tnum min-h-[34px] rounded-pill px-2 py-1 font-mono text-[12px] font-medium transition-colors ${
+                    prefs.preloadAhead === opt.value
+                      ? "bg-active text-fg"
+                      : "text-muted hover:text-fg"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
           {/* Default Quality */}
           <div className="space-y-1.5">

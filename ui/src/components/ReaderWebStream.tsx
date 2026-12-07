@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { getDict } from "../i18n";
-import { pickVideoUrls } from "../lib/media";
+import { isLongStrip, pickVideoUrls } from "../lib/media";
 import { mediaProxyUrl } from "../lib/url";
 import type { LanguageCode, Post, ReaderPrefs } from "../types";
 import { VideoPlayer } from "./VideoPlayer";
@@ -145,7 +145,7 @@ const WebStreamImageItem = memo(function WebStreamImageItem({
   const [fallbackSample, setFallbackSample] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
 
-  const effectiveOrig = useOriginal && !fallbackSample;
+  const effectiveOrig = (useOriginal || isLongStrip(post.width, post.height)) && !fallbackSample;
   const rawUrl = effectiveOrig ? post.file_url : post.sample_url || post.file_url;
   const src = nearViewport ? mediaProxyUrl(rawUrl, !effectiveOrig) : "";
   const aspectW = Math.max(1, post.width || 1000);
@@ -229,6 +229,7 @@ export const ReaderWebStream = forwardRef<
     onActiveIndexChange: (index: number) => void;
     onToggleChrome: () => void;
     onAutoHideChrome: () => void;
+    onAdjustWidthPct?: (deltaPct: number) => void;
     defaultMuted: boolean;
     autoSkipSecs: number;
     language: LanguageCode;
@@ -248,6 +249,7 @@ export const ReaderWebStream = forwardRef<
     onActiveIndexChange,
     onToggleChrome,
     onAutoHideChrome,
+    onAdjustWidthPct,
     defaultMuted,
     autoSkipSecs,
     language,
@@ -264,6 +266,30 @@ export const ReaderWebStream = forwardRef<
   const pointerDownRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const [autoScrollSpeed, setAutoScrollSpeed] = useState<0 | 1 | 2 | 3>(0);
   const [showScrollTop, setShowScrollTop] = useState(false);
+  const [widthHudVisible, setWidthHudVisible] = useState(false);
+  const widthHudTimerRef = useRef<number | null>(null);
+
+  const widthPct = isMobileLayout ? prefs.webWidthPctMobile : prefs.webWidthPctDesktop;
+
+  // Desktop Ctrl+Wheel adjusts Webtoon width percentage smoothly
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el || isMobileLayout || !onAdjustWidthPct) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        onAdjustWidthPct(e.deltaY < 0 ? 5 : -5);
+        setWidthHudVisible(true);
+        if (widthHudTimerRef.current !== null) window.clearTimeout(widthHudTimerRef.current);
+        widthHudTimerRef.current = window.setTimeout(() => setWidthHudVisible(false), 1100);
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      if (widthHudTimerRef.current !== null) window.clearTimeout(widthHudTimerRef.current);
+    };
+  }, [isMobileLayout, onAdjustWidthPct]);
 
   // Jump immediately to the opened post on mount
   const didInitialScrollRef = useRef(false);
@@ -375,14 +401,19 @@ export const ReaderWebStream = forwardRef<
         onActiveIndexChange(found);
       }
 
-      if (canLoadMore && !sourceLoading && maxScroll - y < 1400) {
+      if (
+        canLoadMore &&
+        !sourceLoading &&
+        (maxScroll - y < 1600 || list.length - 1 - found <= Math.max(3, prefs.preloadAhead))
+      ) {
         onLoadMore();
       }
     });
   };
 
-  // Keep a generous +/- 7 post decoding window around activeIndex so memory stays tiny on phones
-  const windowRadius = isMobileLayout ? 6 : 10;
+  // Asymmetric decode window: generous ahead per preloadAhead, light behind to conserve RAM
+  const behindRadius = isMobileLayout ? 3 : 4;
+  const aheadRadius = Math.max(isMobileLayout ? 5 : 8, prefs.preloadAhead + 2);
 
   return (
     <div
@@ -407,17 +438,13 @@ export const ReaderWebStream = forwardRef<
       className="relative h-full w-full overflow-y-auto overflow-x-hidden"
     >
       <div
-        style={
-          !isMobileLayout && prefs.webMaxWidthPx > 0
-            ? { maxWidth: `${prefs.webMaxWidthPx}px` }
-            : undefined
-        }
-        className={`mx-auto flex w-full flex-col ${
+        style={{ width: `${widthPct}%` }}
+        className={`mx-auto flex flex-col ${
           prefs.webGap === "compact" ? "gap-3 py-3" : "gap-0"
         }`}
       >
         {list.map((item, idx) => {
-          const near = Math.abs(idx - activeIndex) <= windowRadius;
+          const near = idx >= activeIndex - behindRadius && idx <= activeIndex + aheadRadius;
           return (
             <div
               key={item.uid}
@@ -482,6 +509,13 @@ export const ReaderWebStream = forwardRef<
           )}
         </div>
       </div>
+
+      {/* Brief Ctrl+Wheel width percentage badge on desktop */}
+      {widthHudVisible && !isMobileLayout && (
+        <div className="pointer-events-none fixed left-1/2 top-14 z-30 -translate-x-1/2 rounded-pill border border-line-strong bg-panel/95 px-3 py-1 font-mono text-[12px] font-medium text-fg shadow-pop">
+          {t.lightbox.webWidthLabel}: {widthPct}%
+        </div>
+      )}
 
       {/* Subtle floating Auto-Scroll & Top pills (only when scrolling or active) */}
       {(autoScrollSpeed > 0 || (!isMobileLayout && showScrollTop)) && (

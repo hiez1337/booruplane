@@ -232,7 +232,15 @@ export default function App() {
   const t = getDict(language);
   const runtimeInfo = useRuntimeInfo();
   const isMobileLayout = useIsMobileLayout();
+  const isMobileLayoutRef = useRef(isMobileLayout);
+  isMobileLayoutRef.current = isMobileLayout;
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [zenTopPeek, setZenTopPeek] = useState(false);
+  const [zenTopFocused, setZenTopFocused] = useState(false);
+  const [zenLeftPeek, setZenLeftPeek] = useState(false);
+  const zenTopHoveredRef = useRef(false);
+  const zenTopRef = useRef<HTMLDivElement>(null);
+  const zenLeftRef = useRef<HTMLDivElement>(null);
   const lastBackExitAtRef = useRef(0);
   const edgeSwipeRef = useRef<{ active: boolean; startX: number; startY: number }>({
     active: false,
@@ -242,6 +250,18 @@ export default function App() {
   const zenToastShownRef = useRef(false);
 
   const feedOverlayMobile = isMobileLayout && !feedZenMode && section === "feed";
+  const desktopZen = feedZenMode && !isMobileLayout && lightboxPostUid === null;
+  const showZenTop = desktopZen && (zenTopPeek || zenTopFocused);
+  const showZenLeft = desktopZen && zenLeftPeek;
+
+  useEffect(() => {
+    if (!desktopZen) {
+      setZenTopPeek(false);
+      setZenTopFocused(false);
+      setZenLeftPeek(false);
+      zenTopHoveredRef.current = false;
+    }
+  }, [desktopZen]);
 
   const feedResetKey = `${activeSite}|${activeTags}|${ratingFilter ?? "all"}|${sortOrder}|${excludeAi}|${antiPromo}`;
 
@@ -352,6 +372,20 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.code === "KeyF") {
+        const s = useAppStore.getState();
+        if (s.feedZenMode && !isMobileLayoutRef.current && s.lightboxPostUid === null) {
+          e.preventDefault();
+          setZenTopPeek(true);
+          setZenTopFocused(true);
+          requestAnimationFrame(() => {
+            const input = zenTopRef.current?.querySelector<HTMLInputElement>("input");
+            input?.focus();
+            input?.select();
+          });
+          return;
+        }
+      }
       if ((e.ctrlKey || e.metaKey) && e.code === "KeyK") {
         e.preventDefault();
         const s = useAppStore.getState();
@@ -462,6 +496,35 @@ export default function App() {
   return (
     <div
       className="relative flex h-full flex-col bg-bg text-fg"
+      onMouseMove={(e) => {
+        if (!desktopZen) return;
+        if (e.clientY <= 14) {
+          if (!zenTopPeek) setZenTopPeek(true);
+        } else if (
+          zenTopPeek &&
+          !zenTopFocused &&
+          !zenTopHoveredRef.current &&
+          e.clientY > 110 &&
+          !zenTopRef.current?.contains(e.target as Node)
+        ) {
+          setZenTopPeek(false);
+        }
+        if (e.clientX <= 12 && e.clientY > 44) {
+          if (!zenLeftPeek) setZenLeftPeek(true);
+        } else if (
+          zenLeftPeek &&
+          e.clientX > 224 &&
+          !zenLeftRef.current?.contains(e.target as Node)
+        ) {
+          setZenLeftPeek(false);
+        }
+      }}
+      onMouseLeave={() => {
+        if (!desktopZen) return;
+        zenTopHoveredRef.current = false;
+        if (!zenTopFocused) setZenTopPeek(false);
+        setZenLeftPeek(false);
+      }}
       onTouchStart={(e) => {
         if (!isMobileLayout || drawerOpen || lightboxPostUid !== null || e.touches.length !== 1) {
           edgeSwipeRef.current.active = false;
@@ -558,6 +621,68 @@ export default function App() {
 
       {isMobileLayout && (
         <MobileDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+      )}
+
+      {/* Desktop Feed Zen Mode: edge-hover peek overlays for TopBar and Sidebar */}
+      {desktopZen && !showZenTop && (
+        <div
+          aria-hidden="true"
+          data-zen-trigger="top"
+          onMouseEnter={() => setZenTopPeek(true)}
+          className="fixed inset-x-0 top-0 z-30 h-3"
+        />
+      )}
+      {desktopZen && !showZenLeft && (
+        <div
+          aria-hidden="true"
+          data-zen-trigger="left"
+          onMouseEnter={() => setZenLeftPeek(true)}
+          className="fixed bottom-0 left-0 top-12 z-30 w-3"
+        />
+      )}
+      {showZenTop && (
+        <div
+          ref={zenTopRef}
+          data-zen-peek="top"
+          onMouseEnter={() => {
+            zenTopHoveredRef.current = true;
+            setZenTopPeek(true);
+          }}
+          onMouseLeave={() => {
+            zenTopHoveredRef.current = false;
+            if (!zenTopFocused) setZenTopPeek(false);
+          }}
+          onFocusCapture={(e) => {
+            if (
+              e.target instanceof HTMLInputElement ||
+              e.target instanceof HTMLTextAreaElement ||
+              e.target instanceof HTMLSelectElement
+            ) {
+              setZenTopFocused(true);
+            }
+          }}
+          onBlurCapture={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setZenTopFocused(false);
+              if (!zenTopHoveredRef.current) setZenTopPeek(false);
+            }
+          }}
+          className="fixed inset-x-0 top-0 z-40 shadow-pop"
+        >
+          <TopBar onOpenDrawer={() => setDrawerOpen(true)} />
+        </div>
+      )}
+      {showZenLeft && (
+        <div
+          ref={zenLeftRef}
+          data-zen-peek="left"
+          style={{ top: showZenTop ? "94px" : "6px" }}
+          onMouseEnter={() => setZenLeftPeek(true)}
+          onMouseLeave={() => setZenLeftPeek(false)}
+          className="fixed bottom-1.5 left-1.5 z-[35] flex shadow-pop"
+        >
+          <Sidebar />
+        </div>
       )}
 
       {/* Subtle corner restore button when Feed Zen Mode hides all UI */}

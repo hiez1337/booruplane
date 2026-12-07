@@ -245,12 +245,16 @@ export type ReaderFitMode = "contain" | "width" | "height" | "original";
 export type ReaderBgMode = "amoled" | "theme" | "gray";
 export type ReaderWebGap = "none" | "compact";
 
+export type ReaderPreloadCount = 0 | 3 | 5 | 10;
+
 export interface ReaderPrefs {
   mode: ReaderViewMode;
   direction: ReaderDirection;
   fit: ReaderFitMode;
   webGap: ReaderWebGap;
-  webMaxWidthPx: number;
+  webWidthPctDesktop: number;
+  webWidthPctMobile: number;
+  preloadAhead: ReaderPreloadCount;
   defaultOriginal: boolean;
   bg: ReaderBgMode;
   tapZones: boolean;

@@ -316,8 +316,18 @@ dialog::backdrop {
 }
 
 /* Fullscreen media lightbox avoids heavy backdrop-filter blur behind video/huge strips to prevent WebView2 GPU flicker */
+dialog.bp-lightbox-dialog:modal {
+  width: 100vw;
+  height: 100dvh;
+  max-width: 100vw;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 dialog.bp-lightbox-dialog::backdrop {
-  background: rgb(4 4 5 / 0.92);
+  background: rgb(4 4 5 / 0.96);
   backdrop-filter: none;
 }
 

@@ -60,7 +60,9 @@ const DEFAULT_READER_PREFS: ReaderPrefs = {
   direction: "ltr",
   fit: "contain",
   webGap: "none",
-  webMaxWidthPx: 0,
+  webWidthPctDesktop: 65,
+  webWidthPctMobile: 100,
+  preloadAhead: 3,
   defaultOriginal: false,
   bg: "amoled",
   tapZones: true,
@@ -76,9 +78,27 @@ function loadReaderPrefs(): ReaderPrefs {
     const raw = window.localStorage.getItem(READER_PREFS_STORAGE_KEY);
     if (!raw) return DEFAULT_READER_PREFS;
     const parsed = JSON.parse(raw) as Partial<ReaderPrefs>;
+    const deskW =
+      typeof parsed.webWidthPctDesktop === "number" && Number.isFinite(parsed.webWidthPctDesktop)
+        ? Math.max(35, Math.min(100, Math.round(parsed.webWidthPctDesktop)))
+        : DEFAULT_READER_PREFS.webWidthPctDesktop;
+    const mobW =
+      typeof parsed.webWidthPctMobile === "number" && Number.isFinite(parsed.webWidthPctMobile)
+        ? Math.max(75, Math.min(100, Math.round(parsed.webWidthPctMobile)))
+        : DEFAULT_READER_PREFS.webWidthPctMobile;
+    const preload =
+      parsed.preloadAhead === 0 ||
+      parsed.preloadAhead === 3 ||
+      parsed.preloadAhead === 5 ||
+      parsed.preloadAhead === 10
+        ? parsed.preloadAhead
+        : DEFAULT_READER_PREFS.preloadAhead;
     return {
       ...DEFAULT_READER_PREFS,
       ...parsed,
+      webWidthPctDesktop: deskW,
+      webWidthPctMobile: mobW,
+      preloadAhead: preload,
     };
   } catch {
     return DEFAULT_READER_PREFS;

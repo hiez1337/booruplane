@@ -30,6 +30,7 @@ import { useIsMobileLayout } from "../lib/platform";
 import { mediaProxyStripUrl, mediaProxyUrl } from "../lib/url";
 import { useAppStore, type LightboxSource } from "../store";
 import type { LanguageCode, Post } from "../types";
+import { CollectionPickerModal } from "./CollectionPickerModal";
 
 const SCROLL_BUCKET_PX = 120;
 const STRIP_MIN_PAN_OFFSET = 12;
@@ -45,9 +46,8 @@ const PostCard = memo(function PostCard({
   selectMode,
   hoverVideoPreview,
   isSiteFav,
-  firstCollectionId,
-  firstCollectionName,
   language,
+  onOpenCollectionPicker,
   onRemoveFromCollection,
   onRemoveSiteFavorite,
 }: {
@@ -58,9 +58,8 @@ const PostCard = memo(function PostCard({
   selectMode: boolean;
   hoverVideoPreview: boolean;
   isSiteFav: boolean;
-  firstCollectionId: number | null;
-  firstCollectionName: string | null;
   language: LanguageCode;
+  onOpenCollectionPicker: (post: Post) => void;
   onRemoveFromCollection?: (post: Post) => void;
   onRemoveSiteFavorite?: (post: Post) => void;
 }) {
@@ -644,19 +643,17 @@ const PostCard = memo(function PostCard({
               <Heart className={`h-3.5 w-3.5 ${isSiteFav ? "fill-current" : ""}`} />
             </button>
           )}
-          {firstCollectionId !== null && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                void useAppStore.getState().addPostsToCollection(firstCollectionId, [post]);
-              }}
-              title={firstCollectionName ?? undefined}
-              className="flex h-6 w-6 items-center justify-center rounded-badge bg-black/70 text-white/90 transition-colors hover:bg-black hover:text-ok"
-            >
-              <FolderPlus className="h-3.5 w-3.5" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenCollectionPicker(post);
+            }}
+            title={t.feed.addToCollection}
+            className="flex h-6 w-6 items-center justify-center rounded-badge bg-black/70 text-white/90 transition-colors hover:bg-black hover:text-ok"
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+          </button>
           <button
             type="button"
             onClick={(e) => {
@@ -725,9 +722,6 @@ export const MasonryFeed = memo(function MasonryFeed({
     selectedUids,
     clearSelection,
     enqueueDownloads,
-    firstCollectionId,
-    firstCollectionName,
-    addPostsToCollection,
     hoverVideoPreview,
     setAuthModalOpen,
     showToast,
@@ -748,9 +742,6 @@ export const MasonryFeed = memo(function MasonryFeed({
       selectedUids: s.selectedUids,
       clearSelection: s.clearSelection,
       enqueueDownloads: s.enqueueDownloads,
-      firstCollectionId: s.collections[0]?.id ?? null,
-      firstCollectionName: s.collections[0]?.name ?? null,
-      addPostsToCollection: s.addPostsToCollection,
       hoverVideoPreview: s.settings.hover_video_preview,
       setAuthModalOpen: s.setAuthModalOpen,
       showToast: s.showToast,
@@ -779,6 +770,7 @@ export const MasonryFeed = memo(function MasonryFeed({
   const [layoutReady, setLayoutReady] = useState(false);
   const [scrollBucket, setScrollBucket] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(800);
+  const [collectionPickerPosts, setCollectionPickerPosts] = useState<Post[] | null>(null);
 
   useEffect(() => {
     const el = scrollerRef.current;
@@ -1015,9 +1007,8 @@ export const MasonryFeed = memo(function MasonryFeed({
                   selectMode={selectMode}
                   hoverVideoPreview={hoverVideoPreview}
                   isSiteFav={Boolean(siteFavoriteIds[item.post.uid])}
-                  firstCollectionId={firstCollectionId}
-                  firstCollectionName={firstCollectionName}
                   language={language}
+                  onOpenCollectionPicker={(p) => setCollectionPickerPosts([p])}
                   onRemoveFromCollection={onRemoveFromCollection}
                   onRemoveSiteFavorite={onRemoveSiteFavorite}
                 />
@@ -1059,16 +1050,14 @@ export const MasonryFeed = memo(function MasonryFeed({
             <Download className="h-3.5 w-3.5" />
             {t.feed.downloadSelected}
           </button>
-          {firstCollectionId !== null && (
-            <button
-              type="button"
-              onClick={() => void addPostsToCollection(firstCollectionId, selectedPosts)}
-              className="flex items-center gap-1.5 rounded-ctl bg-raised px-2.5 py-1 text-[12px] font-medium text-fg hover:bg-hover"
-            >
-              <FolderPlus className="h-3.5 w-3.5" />
-              {t.feed.addToCollection}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setCollectionPickerPosts(selectedPosts)}
+            className="flex items-center gap-1.5 rounded-ctl bg-raised px-2.5 py-1 text-[12px] font-medium text-fg hover:bg-hover"
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+            {t.feed.addToCollection}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -1093,6 +1082,10 @@ export const MasonryFeed = memo(function MasonryFeed({
           </button>
         </div>
       )}
+      <CollectionPickerModal
+        posts={collectionPickerPosts}
+        onClose={() => setCollectionPickerPosts(null)}
+      />
     </div>
   );
 });
