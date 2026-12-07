@@ -307,6 +307,18 @@
           "markdownDescription": "Denies the clear_rule34_session command without any pre-configured scope."
         },
         {
+          "description": "Enables the exit_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-exit-app",
+          "markdownDescription": "Enables the exit_app command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the exit_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-exit-app",
+          "markdownDescription": "Denies the exit_app command without any pre-configured scope."
+        },
+        {
           "description": "Enables the open_login_sheet command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open-login-sheet",
@@ -353,6 +365,42 @@
           "type": "string",
           "const": "deny-save-media-to-gallery",
           "markdownDescription": "Denies the save_media_to_gallery command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_back_interceptor command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-back-interceptor",
+          "markdownDescription": "Enables the set_back_interceptor command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_back_interceptor command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-back-interceptor",
+          "markdownDescription": "Denies the set_back_interceptor command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_immersive_mode command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-immersive-mode",
+          "markdownDescription": "Enables the set_immersive_mode command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_immersive_mode command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-immersive-mode",
+          "markdownDescription": "Denies the set_immersive_mode command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_volume_key_paging command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-volume-key-paging",
+          "markdownDescription": "Enables the set_volume_key_paging command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_volume_key_paging command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-volume-key-paging",
+          "markdownDescription": "Denies the set_volume_key_paging command without any pre-configured scope."
         },
         {
           "description": "Enables the share_file command without any pre-configured scope.",

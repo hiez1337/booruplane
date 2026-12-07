@@ -2,12 +2,14 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   BookmarkPlus,
   BotOff,
   CheckSquare,
   Columns3,
   Copy,
   Download,
+  EyeOff,
   Grid2x2,
   KeyRound,
   LayoutGrid,
@@ -46,8 +48,12 @@ function tagCategoryColor(cat: TagCategory): string {
 
 export const TopBar = memo(function TopBar({
   onOpenDrawer,
+  overlayMode = false,
+  hidden = false,
 }: {
   onOpenDrawer?: () => void;
+  overlayMode?: boolean;
+  hidden?: boolean;
 }) {
   const {
     activeSite,
@@ -81,6 +87,9 @@ export const TopBar = memo(function TopBar({
     canGoForward,
     navigateBack,
     navigateForward,
+    toggleFeedZenMode,
+    openLightbox,
+    firstFeedPostUid,
   } = useAppStore(
     useShallow((s) => ({
       activeSite: s.activeSite,
@@ -117,6 +126,14 @@ export const TopBar = memo(function TopBar({
       canGoForward: s.navIndex >= 0 && s.navIndex < s.navHistory.length - 1,
       navigateBack: s.navigateBack,
       navigateForward: s.navigateForward,
+      toggleFeedZenMode: s.toggleFeedZenMode,
+      openLightbox: s.openLightbox,
+      firstFeedPostUid:
+        s.section === "site_favorites"
+          ? s.favPosts[0]?.uid ?? null
+          : s.section === "collections"
+            ? s.collectionPosts[0]?.uid ?? null
+            : s.posts[0]?.uid ?? null,
     }))
   );
 
@@ -262,7 +279,11 @@ export const TopBar = memo(function TopBar({
             }
           : undefined
       }
-      className="relative z-30 shrink-0 isolate overflow-visible rounded-b-card bg-panel"
+      className={`bp-feed-topbar z-30 shrink-0 isolate overflow-visible bg-panel ${
+        overlayMode
+          ? "fixed inset-x-0 top-0 border-b border-line"
+          : "relative rounded-b-card"
+      } ${hidden && !mobileFiltersOpen ? "bp-bar-hidden" : ""}`}
     >
       {/* Row 1: Brand + Search + Window Controls */}
       <div
@@ -533,6 +554,18 @@ export const TopBar = memo(function TopBar({
             <RefreshCw className={`h-3.5 w-3.5 text-muted ${feedLoading ? "animate-spin" : ""}`} />
           </button>
 
+          <button
+            type="button"
+            onClick={toggleFeedZenMode}
+            className={`flex shrink-0 items-center justify-center rounded-ctl bg-raised text-muted transition-colors hover:bg-hover hover:text-fg ${
+              isMobileLayout ? "h-9 w-9" : "h-8 w-8"
+            }`}
+            title={t.topbar.zenMode}
+            aria-label={t.topbar.zenMode}
+          >
+            <EyeOff className="h-3.5 w-3.5" />
+          </button>
+
           {!isMobileLayout && !nativeMobile && (
             <div className="ml-1 flex shrink-0 items-center gap-0.5 pl-1">
               <button
@@ -639,6 +672,27 @@ export const TopBar = memo(function TopBar({
           </div>
 
           <div className="flex items-center gap-1.5">
+            {firstFeedPostUid && (
+              <button
+                type="button"
+                onClick={() => {
+                  const sec = useAppStore.getState().section;
+                  const src =
+                    sec === "site_favorites"
+                      ? "site_favorites"
+                      : sec === "collections"
+                        ? "collections"
+                        : "feed";
+                  setMobileFiltersOpen(false);
+                  openLightbox(firstFeedPostUid, src);
+                }}
+                title={t.topbar.openReader}
+                className="flex items-center gap-1 rounded-pill bg-raised px-2.5 py-1 text-[11.5px] font-medium text-fg transition-colors hover:bg-hover"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-muted" />
+                <span>{t.topbar.openReader}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={toggleSelectMode}

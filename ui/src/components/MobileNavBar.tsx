@@ -8,9 +8,13 @@ import type { NavSection } from "../types";
 export const MobileNavBar = memo(function MobileNavBar({
   onOpenDrawer,
   drawerOpen,
+  overlayMode = false,
+  hidden = false,
 }: {
   onOpenDrawer: () => void;
   drawerOpen: boolean;
+  overlayMode?: boolean;
+  hidden?: boolean;
 }) {
   const { section, setSection, language, activeDownloads } = useAppStore(
     useShallow((s) => ({
@@ -57,7 +61,9 @@ export const MobileNavBar = memo(function MobileNavBar({
         paddingLeft: "max(0.5rem, var(--safe-left))",
         paddingRight: "max(0.5rem, var(--safe-right))",
       }}
-      className="z-30 flex shrink-0 items-center justify-around border-t border-line bg-panel pt-1.5"
+      className={`bp-feed-bottombar z-30 flex shrink-0 items-center justify-around border-t border-line bg-panel pt-1.5 ${
+        overlayMode ? "fixed inset-x-0 bottom-0" : ""
+      } ${hidden ? "bp-bar-hidden" : ""}`}
     >
       {items.map((item) => {
         const Icon = item.icon;

@@ -415,3 +415,131 @@ dialog.bp-lightbox-dialog::backdrop {
   text-align: center;
   color: var(--faint);
 }
+
+/* Brand-consistent native range slider for MangaLib-style Reader scrubber */
+input[type="range"].bp-reader-slider {
+  --slider-track-size: 4px;
+  --slider-thumb-size: 16px;
+  --slider-track-radius: 999px;
+  --slider-thumb-radius: 50%;
+  --slider-track-color: rgb(255 255 255 / 0.22);
+  --slider-fill-color: var(--accent);
+  --slider-thumb-color: #ffffff;
+  --slider-direction: to right;
+  --attr-min: 0;
+  --attr-max: 1;
+  --control-value: 0;
+  --slider-progress: calc(
+    progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%
+  );
+
+  appearance: none;
+  -webkit-appearance: none;
+  inline-size: 100%;
+  block-size: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-x;
+}
+
+input[type="range"].bp-reader-slider:dir(rtl) {
+  --slider-direction: to left;
+}
+
+@supports not (opacity: progress(1, 0, 100)) {
+  input[type="range"].bp-reader-slider {
+    --slider-progress: calc(
+      (var(--control-value) - var(--attr-min)) /
+        max(1, (var(--attr-max) - var(--attr-min))) * 100%
+    );
+  }
+}
+
+input[type="range"].bp-reader-slider::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: linear-gradient(
+    var(--slider-direction),
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+}
+
+input[type="range"].bp-reader-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  border: 0;
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.55);
+}
+
+input[type="range"].bp-reader-slider::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-track-color);
+}
+
+input[type="range"].bp-reader-slider::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-fill-color);
+}
+
+input[type="range"].bp-reader-slider::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 0;
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+}
+
+input[type="range"].bp-reader-slider:focus-visible {
+  outline: 2px solid var(--slider-fill-color);
+  outline-offset: 4px;
+}
+
+/* Smooth slide-away mobile feed bars (transform-only, keeps focus-within accessible) */
+.bp-feed-topbar {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+.bp-feed-topbar.bp-bar-hidden:not(:focus-within) {
+  transform: translateY(-105%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bp-feed-bottombar {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+.bp-feed-bottombar.bp-bar-hidden:not(:focus-within) {
+  transform: translateY(105%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Reader overlay bars fade & slide cleanly over full-bleed media */
+.bp-reader-bar-top {
+  transition: transform 190ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+}
+.bp-reader-bar-top.bp-reader-bar-hidden {
+  transform: translateY(-105%);
+  opacity: 0;
+  pointer-events: none;
+}
+.bp-reader-bar-bottom {
+  transition: transform 190ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+}
+.bp-reader-bar-bottom.bp-reader-bar-hidden {
+  transform: translateY(105%);
+  opacity: 0;
+  pointer-events: none;
+}

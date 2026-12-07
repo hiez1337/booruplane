@@ -24,6 +24,7 @@ import type {
   Post,
   PreferredCdnLocation,
   Rating,
+  ReaderPrefs,
   SavedSearch,
   SearchHistoryItem,
   SiteId,
@@ -51,6 +52,46 @@ const INITIAL_SETTINGS: AppSettings = {
   promo_tags: ["advertisement", "ad", "promo", "sponsored", "banner", "comic_ad"],
   blacklist_tags: [],
 };
+
+const READER_PREFS_STORAGE_KEY = "booruplane_reader_prefs_v1";
+
+const DEFAULT_READER_PREFS: ReaderPrefs = {
+  mode: "paged",
+  direction: "ltr",
+  fit: "contain",
+  webGap: "none",
+  webMaxWidthPx: 0,
+  defaultOriginal: false,
+  bg: "amoled",
+  tapZones: true,
+  volumeKeys: false,
+  volumeKeysReverse: false,
+  hideSystemBars: true,
+  autoHideChromeOnTurn: true,
+  mobileFeedAutoHideBars: true,
+};
+
+function loadReaderPrefs(): ReaderPrefs {
+  try {
+    const raw = window.localStorage.getItem(READER_PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_READER_PREFS;
+    const parsed = JSON.parse(raw) as Partial<ReaderPrefs>;
+    return {
+      ...DEFAULT_READER_PREFS,
+      ...parsed,
+    };
+  } catch {
+    return DEFAULT_READER_PREFS;
+  }
+}
+
+function saveReaderPrefs(prefs: ReaderPrefs) {
+  try {
+    window.localStorage.setItem(READER_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export type LightboxSource = "feed" | "site_favorites" | "collections";
 
@@ -159,6 +200,12 @@ interface AppStore {
   cmdkOpen: boolean;
   onboardingOpen: boolean;
 
+  // Zen / Immersive Feed & Reader preferences
+  feedZenMode: boolean;
+  mobileChromeHidden: boolean;
+  readerImmersive: boolean;
+  readerPrefs: ReaderPrefs;
+
   // Toast
   toast: { id: number; text: string; tone: "ok" | "warn" | "error" } | null;
 
@@ -230,6 +277,11 @@ interface AppStore {
   setAuthModalOpen: (open: boolean) => void;
   setCmdkOpen: (open: boolean) => void;
   setOnboardingOpen: (open: boolean) => void;
+  setFeedZenMode: (enabled: boolean) => void;
+  toggleFeedZenMode: () => void;
+  setMobileChromeHidden: (hidden: boolean) => void;
+  setReaderImmersive: (immersive: boolean) => void;
+  updateReaderPrefs: (patch: Partial<ReaderPrefs>) => void;
   showToast: (text: string, tone?: "ok" | "warn" | "error") => void;
 }
 
@@ -1641,6 +1693,32 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setAuthModalOpen: (authModalOpen) => set({ authModalOpen }),
   setCmdkOpen: (cmdkOpen) => set({ cmdkOpen }),
   setOnboardingOpen: (onboardingOpen) => set({ onboardingOpen }),
+  feedZenMode: false,
+  mobileChromeHidden: false,
+  readerImmersive: false,
+  readerPrefs: loadReaderPrefs(),
+  setFeedZenMode: (feedZenMode) =>
+    set({ feedZenMode, mobileChromeHidden: feedZenMode ? true : false }),
+  toggleFeedZenMode: () =>
+    set((s) => {
+      const next = !s.feedZenMode;
+      return { feedZenMode: next, mobileChromeHidden: next ? true : false };
+    }),
+  setMobileChromeHidden: (mobileChromeHidden) =>
+    set((s) => (s.mobileChromeHidden === mobileChromeHidden ? s : { mobileChromeHidden })),
+  setReaderImmersive: (readerImmersive) =>
+    set((s) => (s.readerImmersive === readerImmersive ? s : { readerImmersive })),
+  updateReaderPrefs: (patch) =>
+    set((s) => {
+      const next: ReaderPrefs = { ...s.readerPrefs, ...patch };
+      saveReaderPrefs(next);
+      return {
+        readerPrefs: next,
+        ...(patch.mobileFeedAutoHideBars === false && !s.feedZenMode
+          ? { mobileChromeHidden: false }
+          : {}),
+      };
+    }),
 
   showToast: (text, tone = "ok") => {
     const id = ++toastSeq;

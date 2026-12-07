@@ -75,4 +75,36 @@ impl<R: Runtime> BooruMobile<R> {
             .await?;
         Ok(())
     }
+
+    pub async fn set_immersive_mode(&self, enabled: bool) -> crate::Result<()> {
+        let _: serde_json::Value = self
+            .0
+            .run_mobile_plugin_async("setImmersiveMode", ToggleFlagRequest { enabled })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_volume_key_paging(&self, enabled: bool) -> crate::Result<()> {
+        let _: serde_json::Value = self
+            .0
+            .run_mobile_plugin_async("setVolumeKeyPaging", ToggleFlagRequest { enabled })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_back_interceptor(&self, enabled: bool) -> crate::Result<()> {
+        let _: serde_json::Value = self
+            .0
+            .run_mobile_plugin_async("setBackInterceptor", ToggleFlagRequest { enabled })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn exit_app(&self) -> crate::Result<()> {
+        let _: serde_json::Value = self
+            .0
+            .run_mobile_plugin_async("exitApp", serde_json::json!({}))
+            .await?;
+        Ok(())
+    }
 }

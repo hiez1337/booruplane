@@ -418,6 +418,34 @@ jobs:
           /usr/libexec/PlistBuddy -c "Delete :NSPhotoLibraryAddUsageDescription" "$INFO_PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryAddUsageDescription string 'BooruPlane saves downloaded images and videos to your Photos library.'" "$INFO_PLIST"
 
+          SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+          export SDKROOT
+          export IPHONEOS_DEPLOYMENT_TARGET="15.0"
+          export CC_aarch64_apple_ios="$(xcrun --sdk iphoneos --find clang)"
+          export CXX_aarch64_apple_ios="$(xcrun --sdk iphoneos --find clang++)"
+          export AR_aarch64_apple_ios="$(xcrun --sdk iphoneos --find ar)"
+          export CFLAGS_aarch64_apple_ios="-arch arm64 -isysroot $SDKROOT -miphoneos-version-min=15.0"
+          export CXXFLAGS_aarch64_apple_ios="-arch arm64 -isysroot $SDKROOT -miphoneos-version-min=15.0"
+
+          cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release --features custom-protocol
+          mkdir -p src-tauri/gen/apple/Externals/arm64/release
+          cp target/aarch64-apple-ios/release/libbooruplane_lib.a src-tauri/gen/apple/Externals/arm64/release/libapp.a
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          pbx = next(Path("src-tauri/gen/apple").glob("*.xcodeproj/project.pbxproj"))
+          txt = pbx.read_text(encoding="utf-8")
+          new_txt, count = re.subn(
+              r'shellScript = "[^"]*xcode-script[^"]*";',
+              'shellScript = "echo Using prebuilt Rust libapp.a";',
+              txt,
+          )
+          if count == 0:
+              raise SystemExit("Failed to patch xcode-script phase in project.pbxproj")
+          pbx.write_text(new_txt, encoding="utf-8")
+          PY
+
           cd src-tauri/gen/apple
           PROJ="$(ls -d *.xcodeproj | head -n 1)"
           SCHEME="$(xcodebuild -project "$PROJ" -list | awk '/Schemes:/{f=1;next} f && NF{gsub(/^[ \t]+/, ""); print; exit}')"

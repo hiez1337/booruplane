@@ -40,6 +40,32 @@ Denies the clear_rule34_session command without any pre-configured scope.
 <tr>
 <td>
 
+`booru-mobile:allow-exit-app`
+
+</td>
+<td>
+
+Enables the exit_app command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`booru-mobile:deny-exit-app`
+
+</td>
+<td>
+
+Denies the exit_app command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `booru-mobile:allow-open-login-sheet`
 
 </td>
@@ -137,6 +163,84 @@ Enables the save_media_to_gallery command without any pre-configured scope.
 <td>
 
 Denies the save_media_to_gallery command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`booru-mobile:allow-set-back-interceptor`
+
+</td>
+<td>
+
+Enables the set_back_interceptor command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`booru-mobile:deny-set-back-interceptor`
+
+</td>
+<td>
+
+Denies the set_back_interceptor command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`booru-mobile:allow-set-immersive-mode`
+
+</td>
+<td>
+
+Enables the set_immersive_mode command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`booru-mobile:deny-set-immersive-mode`
+
+</td>
+<td>
+
+Denies the set_immersive_mode command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`booru-mobile:allow-set-volume-key-paging`
+
+</td>
+<td>
+
+Enables the set_volume_key_paging command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`booru-mobile:deny-set-volume-key-paging`
+
+</td>
+<td>
+
+Denies the set_volume_key_paging command without any pre-configured scope.
 
 </td>
 </tr>

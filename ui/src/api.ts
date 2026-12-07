@@ -453,4 +453,40 @@ export const api = {
     }
     await invoke<void>("open_external_url", { url: safe.href });
   },
+
+  setMobileImmersiveMode: async (enabled: boolean): Promise<void> => {
+    if (!isTauriEnv() || !isMobilePlatform()) return;
+    try {
+      await invoke<void>("set_mobile_immersive_mode", { enabled });
+    } catch {
+      // non-fatal on unsupported OS versions
+    }
+  },
+
+  setVolumeKeyPaging: async (enabled: boolean): Promise<void> => {
+    if (!isTauriEnv() || !isMobilePlatform()) return;
+    try {
+      await invoke<void>("set_volume_key_paging", { enabled });
+    } catch {
+      // non-fatal on unsupported OS versions
+    }
+  },
+
+  setMobileBackInterceptor: async (enabled: boolean): Promise<void> => {
+    if (!isTauriEnv() || !isMobilePlatform()) return;
+    try {
+      await invoke<void>("set_mobile_back_interceptor", { enabled });
+    } catch {
+      // non-fatal on unsupported OS versions
+    }
+  },
+
+  exitMobileApp: async (): Promise<void> => {
+    if (!isTauriEnv() || !isMobilePlatform()) return;
+    try {
+      await invoke<void>("exit_mobile_app");
+    } catch {
+      // ignore
+    }
+  },
 };

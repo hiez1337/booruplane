@@ -5,6 +5,10 @@ const COMMANDS: &[&str] = &[
     "run_session_worker",
     "save_media_to_gallery",
     "share_file",
+    "set_immersive_mode",
+    "set_volume_key_paging",
+    "set_back_interceptor",
+    "exit_app",
 ];
 
 fn main() {

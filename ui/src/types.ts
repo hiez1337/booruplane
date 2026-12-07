@@ -238,3 +238,25 @@ export interface AppSettings {
   promo_tags: string[];
   blacklist_tags: string[];
 }
+
+export type ReaderViewMode = "paged" | "web";
+export type ReaderDirection = "ltr" | "rtl";
+export type ReaderFitMode = "contain" | "width" | "height" | "original";
+export type ReaderBgMode = "amoled" | "theme" | "gray";
+export type ReaderWebGap = "none" | "compact";
+
+export interface ReaderPrefs {
+  mode: ReaderViewMode;
+  direction: ReaderDirection;
+  fit: ReaderFitMode;
+  webGap: ReaderWebGap;
+  webMaxWidthPx: number;
+  defaultOriginal: boolean;
+  bg: ReaderBgMode;
+  tapZones: boolean;
+  volumeKeys: boolean;
+  volumeKeysReverse: boolean;
+  hideSystemBars: boolean;
+  autoHideChromeOnTurn: boolean;
+  mobileFeedAutoHideBars: boolean;
+}

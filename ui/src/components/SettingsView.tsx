@@ -100,6 +100,8 @@ export function SettingsView() {
     setAuthModalOpen,
     setOnboardingOpen,
     showToast,
+    readerPrefs,
+    updateReaderPrefs,
   } = useAppStore(
     useShallow((s) => ({
       settings: s.settings,
@@ -114,6 +116,8 @@ export function SettingsView() {
       setAuthModalOpen: s.setAuthModalOpen,
       setOnboardingOpen: s.setOnboardingOpen,
       showToast: s.showToast,
+      readerPrefs: s.readerPrefs,
+      updateReaderPrefs: s.updateReaderPrefs,
     }))
   );
 
@@ -364,6 +368,51 @@ export function SettingsView() {
                   className="mt-1.5 w-full accent-fg"
                 />
               </div>
+            </div>
+
+            <div className="mt-3 space-y-1.5 border-t border-line/70 pt-3">
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-ctl bg-canvas px-3 py-2 text-[12px] text-fg hover:bg-raised">
+                <span>{t.settings.mobileAutoHideBars}</span>
+                <input
+                  type="checkbox"
+                  checked={readerPrefs.mobileFeedAutoHideBars}
+                  onChange={(e) =>
+                    updateReaderPrefs({ mobileFeedAutoHideBars: e.target.checked })
+                  }
+                  className="h-4 w-4 shrink-0 accent-accent"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-ctl bg-canvas px-3 py-2 text-[12px] text-fg hover:bg-raised">
+                <span>{t.settings.readerHideSystemBars}</span>
+                <input
+                  type="checkbox"
+                  checked={readerPrefs.hideSystemBars}
+                  onChange={(e) => updateReaderPrefs({ hideSystemBars: e.target.checked })}
+                  className="h-4 w-4 shrink-0 accent-accent"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-ctl bg-canvas px-3 py-2 text-[12px] text-fg hover:bg-raised">
+                <span>{t.settings.readerVolumeKeys}</span>
+                <input
+                  type="checkbox"
+                  checked={readerPrefs.volumeKeys}
+                  onChange={(e) => updateReaderPrefs({ volumeKeys: e.target.checked })}
+                  className="h-4 w-4 shrink-0 accent-accent"
+                />
+              </label>
+              {readerPrefs.volumeKeys && (
+                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-ctl bg-canvas px-3 py-2 text-[12px] text-fg hover:bg-raised">
+                  <span>{t.settings.readerVolumeReverse}</span>
+                  <input
+                    type="checkbox"
+                    checked={readerPrefs.volumeKeysReverse}
+                    onChange={(e) =>
+                      updateReaderPrefs({ volumeKeysReverse: e.target.checked })
+                    }
+                    className="h-4 w-4 shrink-0 accent-accent"
+                  />
+                </label>
+              )}
             </div>
           </section>
 

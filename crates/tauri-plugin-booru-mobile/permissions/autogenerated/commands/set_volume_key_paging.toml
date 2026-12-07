@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-set-volume-key-paging"
+description = "Enables the set_volume_key_paging command without any pre-configured scope."
+commands.allow = ["set_volume_key_paging"]
+
+[[permission]]
+identifier = "deny-set-volume-key-paging"
+description = "Denies the set_volume_key_paging command without any pre-configured scope."
+commands.deny = ["set_volume_key_paging"]

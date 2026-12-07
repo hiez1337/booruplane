@@ -26,6 +26,7 @@ import {
   type PositionedCard,
 } from "../lib/masonry";
 import { computeStripPanTiming, isLongStrip, pickVideoUrls } from "../lib/media";
+import { useIsMobileLayout } from "../lib/platform";
 import { mediaProxyStripUrl, mediaProxyUrl } from "../lib/url";
 import { useAppStore, type LightboxSource } from "../store";
 import type { LanguageCode, Post } from "../types";
@@ -736,6 +737,9 @@ export const MasonryFeed = memo(function MasonryFeed({
     highlightedPostUid,
     highlightedSource,
     siteFavoriteIds,
+    feedZenMode,
+    mobileFeedAutoHideBars,
+    setMobileChromeHidden,
   } = useAppStore(
     useShallow((s) => ({
       layoutMode: s.layoutMode,
@@ -756,12 +760,18 @@ export const MasonryFeed = memo(function MasonryFeed({
       highlightedPostUid: s.highlightedPostUid,
       highlightedSource: s.highlightedSource,
       siteFavoriteIds: s.siteFavoriteIds,
+      feedZenMode: s.feedZenMode,
+      mobileFeedAutoHideBars: s.readerPrefs.mobileFeedAutoHideBars,
+      setMobileChromeHidden: s.setMobileChromeHidden,
     }))
   );
 
   const t = getDict(language);
+  const isMobileLayout = useIsMobileLayout();
   const scrollerRef = useRef<HTMLDivElement>(null);
   const scrollRafRef = useRef<number | null>(null);
+  const lastScrollYRef = useRef(0);
+  const scrollDeltaAccumRef = useRef(0);
   const appliedRestoreNonceRef = useRef<number>(0);
   const prevResetKeyRef = useRef<string | number>(resetKey);
   const layoutRef = useRef<MasonryLayoutState | null>(null);
@@ -885,10 +895,32 @@ export const MasonryFeed = memo(function MasonryFeed({
         scrollRafRef.current = null;
         const cur = scrollerRef.current;
         if (cur) {
-          const exactTop = cur.scrollTop;
+          const maxScroll = Math.max(0, cur.scrollHeight - cur.clientHeight);
+          const exactTop = Math.max(0, Math.min(cur.scrollTop, maxScroll));
           const bucket = Math.floor(exactTop / SCROLL_BUCKET_PX) * SCROLL_BUCKET_PX;
           setScrollBucket((prev) => (prev === bucket ? prev : bucket));
           reportScrollPosition(source, exactTop);
+
+          if (source === "feed" && isMobileLayout && mobileFeedAutoHideBars && !feedZenMode) {
+            const dy = exactTop - lastScrollYRef.current;
+            if (exactTop <= 44) {
+              scrollDeltaAccumRef.current = 0;
+              setMobileChromeHidden(false);
+            } else if (dy !== 0) {
+              if ((dy > 0 && scrollDeltaAccumRef.current < 0) || (dy < 0 && scrollDeltaAccumRef.current > 0)) {
+                scrollDeltaAccumRef.current = 0;
+              }
+              scrollDeltaAccumRef.current += dy;
+              if (scrollDeltaAccumRef.current > 36) {
+                setMobileChromeHidden(true);
+                scrollDeltaAccumRef.current = 0;
+              } else if (scrollDeltaAccumRef.current < -24) {
+                setMobileChromeHidden(false);
+                scrollDeltaAccumRef.current = 0;
+              }
+            }
+            lastScrollYRef.current = exactTop;
+          }
         }
       });
     }
@@ -928,6 +960,14 @@ export const MasonryFeed = memo(function MasonryFeed({
       <div
         ref={scrollerRef}
         onScroll={handleScroll}
+        style={
+          source === "feed" && isMobileLayout && !feedZenMode
+            ? {
+                paddingTop: "calc(56px + var(--safe-top))",
+                paddingBottom: "calc(66px + var(--safe-bottom))",
+              }
+            : undefined
+        }
         className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2.5"
       >
         {authRequired ? (

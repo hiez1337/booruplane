@@ -16,8 +16,11 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -29,9 +32,13 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
@@ -79,14 +86,92 @@ class ShareFileArgs {
     var mimeType: String? = null
 }
 
+@InvokeArg
+class ToggleFlagArgs {
+    var enabled: Boolean? = null
+}
+
+private class VolumeKeyWindowCallback(
+    private val delegate: Window.Callback,
+    private val onKeyEvent: (KeyEvent) -> Boolean
+) : Window.Callback by delegate {
+    override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
+        if (event != null && onKeyEvent(event)) {
+            return true
+        }
+        return delegate.dispatchKeyEvent(event)
+    }
+}
+
 @TauriPlugin
 class BooruMobilePlugin(private val activity: Activity) : Plugin(activity) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var mainWebView: WebView? = null
     private var activeLoginDialog: Dialog? = null
     private var workerWebView: WebView? = null
     private var workerResultCallback: ((String) -> Unit)? = null
     private var workerInitScript: String = ""
     private var appliedProxyUrl: String? = null
+    @Volatile
+    private var volumeKeyPagingEnabled: Boolean = false
+    private var windowCallbackInstalled: Boolean = false
+    private var backCallbackInstalled: Boolean = false
+
+    private val backPressedCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            dispatchWindowEvent("bp:mobile-back", null)
+        }
+    }
+
+    override fun load(webView: WebView) {
+        super.load(webView)
+        mainWebView = webView
+        activity.runOnUiThread {
+            installBackCallbackIfNeeded()
+            installWindowCallbackIfNeeded()
+        }
+    }
+
+    private fun installBackCallbackIfNeeded() {
+        if (backCallbackInstalled) return
+        val appCompat = activity as? AppCompatActivity ?: return
+        appCompat.onBackPressedDispatcher.addCallback(appCompat, backPressedCallback)
+        backCallbackInstalled = true
+    }
+
+    private fun installWindowCallbackIfNeeded() {
+        if (windowCallbackInstalled) return
+        val win = activity.window ?: return
+        val existing = win.callback ?: return
+        if (existing !is VolumeKeyWindowCallback) {
+            win.callback = VolumeKeyWindowCallback(existing) { event ->
+                if (!volumeKeyPagingEnabled || activeLoginDialog != null) {
+                    return@VolumeKeyWindowCallback false
+                }
+                val code = event.keyCode
+                if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) {
+                    return@VolumeKeyWindowCallback false
+                }
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    val dir = if (code == KeyEvent.KEYCODE_VOLUME_UP) "up" else "down"
+                    dispatchWindowEvent("bp:volume-key", "{\"direction\":\"$dir\"}")
+                }
+                true
+            }
+        }
+        windowCallbackInstalled = true
+    }
+
+    private fun dispatchWindowEvent(eventName: String, detailJson: String?) {
+        val js = if (detailJson != null) {
+            "window.dispatchEvent(new CustomEvent('$eventName', { detail: $detailJson }));"
+        } else {
+            "window.dispatchEvent(new CustomEvent('$eventName'));"
+        }
+        activity.runOnUiThread {
+            mainWebView?.evaluateJavascript(js, null)
+        }
+    }
 
     companion object {
         private val BLOCKED_AD_DOMAINS = listOf(
@@ -642,6 +727,63 @@ class BooruMobilePlugin(private val activity: Activity) : Plugin(activity) {
             } catch (e: Throwable) {
                 invoke.reject("Не удалось открыть меню «Поделиться»: ${e.message ?: e.javaClass.simpleName}")
             }
+        }
+    }
+
+    @Command
+    fun setImmersiveMode(invoke: Invoke) {
+        val args = invoke.parseArgs(ToggleFlagArgs::class.java)
+        val enabled = args.enabled == true
+        activity.runOnUiThread {
+            try {
+                val win = activity.window
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val lp = win.attributes
+                    lp.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    win.attributes = lp
+                }
+                val controller = WindowCompat.getInsetsController(win, win.decorView)
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (enabled) {
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+                invoke.resolve(JSObject())
+            } catch (e: Throwable) {
+                invoke.reject("Не удалось переключить полноэкранный режим: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    @Command
+    fun setVolumeKeyPaging(invoke: Invoke) {
+        val args = invoke.parseArgs(ToggleFlagArgs::class.java)
+        volumeKeyPagingEnabled = args.enabled == true
+        activity.runOnUiThread {
+            installWindowCallbackIfNeeded()
+            invoke.resolve(JSObject())
+        }
+    }
+
+    @Command
+    fun setBackInterceptor(invoke: Invoke) {
+        val args = invoke.parseArgs(ToggleFlagArgs::class.java)
+        val enabled = args.enabled == true
+        activity.runOnUiThread {
+            installBackCallbackIfNeeded()
+            backPressedCallback.isEnabled = enabled
+            invoke.resolve(JSObject())
+        }
+    }
+
+    @Command
+    fun exitApp(invoke: Invoke) {
+        invoke.resolve(JSObject())
+        activity.runOnUiThread {
+            activity.finishAffinity()
         }
     }
 }

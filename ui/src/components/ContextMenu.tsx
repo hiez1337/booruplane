@@ -453,15 +453,21 @@ export function ContextMenuHost() {
         void chosen.onSelect();
       }
     };
+    const onBackClose = (e: Event) => {
+      e.preventDefault();
+      close();
+    };
     window.addEventListener("mousedown", onMouseDown, true);
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("scroll", close, true);
     window.addEventListener("blur", close);
+    window.addEventListener("bp:close-context-menu", onBackClose);
     return () => {
       window.removeEventListener("mousedown", onMouseDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("blur", close);
+      window.removeEventListener("bp:close-context-menu", onBackClose);
     };
   }, [menu, flatItems, activeIndex]);
 

@@ -73,3 +73,9 @@ pub struct ShareFileRequest {
     pub file_path: String,
     pub mime_type: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToggleFlagRequest {
+    pub enabled: bool,
+}

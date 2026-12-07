@@ -1,48 +1,43 @@
 import {
-  ArrowUp,
+  ArrowLeft,
   Ban,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   Copy,
   Download,
   ExternalLink,
+  EyeOff,
   FolderPlus,
   Heart,
   ImageOff,
   Info,
   Loader2,
-  Maximize2,
   MessageSquare,
   Minus,
-  Pause,
-  Play,
   Plus,
   RotateCcw,
   ScrollText,
+  Settings2,
   SkipForward,
   Trash2,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../api";
 import { getDict } from "../i18n";
-import { computeReaderInitialWidth, isLongStrip, pickVideoUrls } from "../lib/media";
+import { isLongStrip, pickVideoUrls } from "../lib/media";
 import { useIsMobileLayout } from "../lib/platform";
 import { mediaProxyUrl, parseSafeHttpsUrl } from "../lib/url";
 import { useAppStore } from "../store";
-import type { Post, PostComment, TagCategory } from "../types";
+import type { Post, PostComment, ReaderBgMode, TagCategory } from "../types";
 import { ModalDialog } from "./ModalDialog";
+import { ReaderSettingsSheet } from "./ReaderSettingsSheet";
+import { ReaderWebStream, type ReaderWebStreamHandle } from "./ReaderWebStream";
 import { VideoPlayer } from "./VideoPlayer";
-
-const AUTO_SCROLL_PX_PER_SEC: Record<0 | 1 | 2 | 3, number> = {
-  0: 0,
-  1: 95,
-  2: 190,
-  3: 340,
-};
 
 let lightboxHintShownOnce = false;
 
@@ -70,6 +65,12 @@ function tagColorClass(cat: TagCategory): string {
   }
 }
 
+function readerBgClass(bg: ReaderBgMode): string {
+  if (bg === "amoled") return "bg-black";
+  if (bg === "gray") return "bg-[#1c1d21]";
+  return "bg-bg";
+}
+
 export function LightboxModal() {
   const {
     lightboxPostUid,
@@ -86,6 +87,9 @@ export function LightboxModal() {
     loadSiteFavorites,
     collectionPosts,
     settings,
+    readerPrefs,
+    updateReaderPrefs,
+    setReaderImmersive,
     collections,
     siteFavoriteIds,
     toggleSiteFavorite,
@@ -113,6 +117,9 @@ export function LightboxModal() {
       loadSiteFavorites: s.loadSiteFavorites,
       collectionPosts: s.collectionPosts,
       settings: s.settings,
+      readerPrefs: s.readerPrefs,
+      updateReaderPrefs: s.updateReaderPrefs,
+      setReaderImmersive: s.setReaderImmersive,
       collections: s.collections,
       siteFavoriteIds: s.siteFavoriteIds,
       toggleSiteFavorite: s.toggleSiteFavorite,
@@ -132,13 +139,10 @@ export function LightboxModal() {
   const titleId = useId();
   const videoRef = useRef<HTMLVideoElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const readerScrollRef = useRef<HTMLDivElement>(null);
-  const readerProgressRafRef = useRef<number | null>(null);
-  const progressBarRef = useRef<HTMLDivElement>(null);
-  const progressLabelRef = useRef<HTMLSpanElement>(null);
-  const showScrollTopRef = useRef(false);
-  const manualReaderOverrideRef = useRef(false);
+  const pagedScrollRef = useRef<HTMLDivElement>(null);
+  const webStreamRef = useRef<ReaderWebStreamHandle>(null);
   const pendingAdvanceIndexRef = useRef<number | null>(null);
+  const singleTapTimerRef = useRef<number | null>(null);
 
   const list: Post[] = useMemo(() => {
     if (lightboxSource === "site_favorites") return favPosts;
@@ -164,64 +168,154 @@ export function LightboxModal() {
     [list, lightboxPostUid]
   );
   const post = currentIndex >= 0 ? list[currentIndex] : null;
+  const isOpen = Boolean(post);
+  const isWebMode = readerPrefs.mode === "web";
+  const isVideo = post?.media_kind === "video";
 
-  const [useOriginal, setUseOriginal] = useState(false);
-  const [readerMode, setReaderMode] = useState(false);
-  const [readerWidthPx, setReaderWidthPx] = useState<number | null>(null);
-  const [stageWidth, setStageWidth] = useState(1000);
+  const [useOriginal, setUseOriginal] = useState(readerPrefs.defaultOriginal);
+  const [chromeVisible, setChromeVisible] = useState(!isMobileLayout);
+  const [showInfo, setShowInfo] = useState(false);
+  const [showReaderSettings, setShowReaderSettings] = useState(false);
+  const [infoTab, setInfoTab] = useState<"details" | "comments">("details");
   const [naturalDims, setNaturalDims] = useState<{ w: number; h: number } | null>(null);
   const [imgLoading, setImgLoading] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
-  const [showScrollTop, setShowScrollTop] = useState(false);
-  const [autoScrollSpeed, setAutoScrollSpeed] = useState<0 | 1 | 2 | 3>(0);
   const [hintAutoVisible, setHintAutoVisible] = useState(false);
-  const [hintHovered, setHintHovered] = useState(false);
-  const [showInfo, setShowInfo] = useState(() => !isMobileLayout);
-  const [infoTab, setInfoTab] = useState<"details" | "comments">("details");
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
+  const [swipeDragX, setSwipeDragX] = useState(0);
   const dragOrigin = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
+  const lastTapAtRef = useRef(0);
   const touchStateRef = useRef<{
-    mode: "none" | "swipe" | "pan" | "pinch";
+    mode: "none" | "tap_or_swipe" | "swipe_h" | "pan" | "pinch" | "edge_back";
     startX: number;
     startY: number;
+    lastX: number;
+    lastY: number;
     panX: number;
     panY: number;
     pinchDist: number;
     pinchZoom: number;
+    moved: boolean;
   }>({
     mode: "none",
     startX: 0,
     startY: 0,
+    lastX: 0,
+    lastY: 0,
     panX: 0,
     panY: 0,
     pinchDist: 0,
     pinchZoom: 1,
+    moved: false,
   });
-  const lastTapAtRef = useRef<number>(0);
+
   const [comments, setComments] = useState<PostComment[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(false);
   const [postCollectionIds, setPostCollectionIds] = useState<number[]>([]);
 
-  // Show bottom shortcut hint for 5s on first lightbox open, then fade out unless hovered at bottom edge
+  // Capture initial index whenever opening reader or toggling into web mode
+  const webMountKeyRef = useRef(0);
+  const webInitialIndexRef = useRef(0);
+  const prevWasOpenRef = useRef(false);
+  const prevModeRef = useRef(readerPrefs.mode);
+  if (isOpen && (!prevWasOpenRef.current || prevModeRef.current !== readerPrefs.mode)) {
+    webInitialIndexRef.current = Math.max(0, currentIndex);
+    webMountKeyRef.current += 1;
+  }
+  prevWasOpenRef.current = isOpen;
+  prevModeRef.current = readerPrefs.mode;
+
+  // Reset chrome state cleanly whenever reader opens/closes
   useEffect(() => {
-    if (!post) {
+    if (!isOpen) {
+      setShowInfo(false);
+      setShowReaderSettings(false);
       setHintAutoVisible(false);
-      setHintHovered(false);
       pendingAdvanceIndexRef.current = null;
+      setReaderImmersive(false);
       return;
     }
-    if (!lightboxHintShownOnce) {
+    setChromeVisible(!isMobileLayout);
+    setShowInfo(false);
+    setShowReaderSettings(false);
+    setUseOriginal(readerPrefs.defaultOriginal);
+    if (!isMobileLayout && !lightboxHintShownOnce) {
       lightboxHintShownOnce = true;
       setHintAutoVisible(true);
-      const timer = window.setTimeout(() => setHintAutoVisible(false), 5000);
+      const timer = window.setTimeout(() => setHintAutoVisible(false), 4500);
       return () => window.clearTimeout(timer);
     }
-  }, [Boolean(post)]);
+  }, [isOpen, isMobileLayout, setReaderImmersive]);
 
-  // Advance automatically to the newly fetched post after loading the next page from Lightbox
+  // Sync default quality when changed from ReaderSettingsSheet
+  useEffect(() => {
+    setUseOriginal(readerPrefs.defaultOriginal);
+  }, [readerPrefs.defaultOriginal]);
+
+  // Sync native mobile immersive status-bar state with reader chrome visibility
+  useEffect(() => {
+    const immersive = Boolean(isOpen && !chromeVisible && !showInfo && !showReaderSettings);
+    setReaderImmersive(immersive);
+    return () => setReaderImmersive(false);
+  }, [isOpen, chromeVisible, showInfo, showReaderSettings, setReaderImmersive]);
+
+  // Sync native hardware volume-key paging (disabled while viewing a video so OS volume controls audio)
+  useEffect(() => {
+    const wantVolumeKeys = Boolean(isOpen && readerPrefs.volumeKeys && (isWebMode || !isVideo));
+    void api.setVolumeKeyPaging(wantVolumeKeys);
+    return () => {
+      void api.setVolumeKeyPaging(false);
+    };
+  }, [isOpen, readerPrefs.volumeKeys, isWebMode, isVideo]);
+
+  // Reset per-post paged zoom / image state when post changes
+  useEffect(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setSwipeDragX(0);
+    setNaturalDims(null);
+    setImgFailed(false);
+    setImgLoading(Boolean(post && post.media_kind !== "video" && !isWebMode));
+    setRetryNonce(0);
+    setInfoTab("details");
+    setComments([]);
+    if (pagedScrollRef.current) {
+      pagedScrollRef.current.scrollTop = 0;
+    }
+    if (post) {
+      void api
+        .getPostCollections(post.site, post.id)
+        .then(setPostCollectionIds)
+        .catch(() => setPostCollectionIds([]));
+    }
+  }, [post?.uid, isWebMode]);
+
+  // Preload neighboring posts in paged mode for instant MangaLib-like page turns
+  useEffect(() => {
+    if (!post || isWebMode || currentIndex < 0) return;
+    const indices = [currentIndex + 1, currentIndex + 2, currentIndex - 1];
+    const preloaders: HTMLImageElement[] = [];
+    for (const idx of indices) {
+      const candidate = list[idx];
+      if (!candidate || candidate.media_kind === "video") continue;
+      const raw = useOriginal ? candidate.file_url : candidate.sample_url || candidate.file_url;
+      if (!raw) continue;
+      const img = new Image();
+      img.decoding = "async";
+      img.src = mediaProxyUrl(raw, !useOriginal);
+      preloaders.push(img);
+    }
+    return () => {
+      for (const img of preloaders) {
+        img.src = "";
+      }
+    };
+  }, [post?.uid, currentIndex, list, isWebMode, useOriginal]);
+
+  // Advance automatically after loading the next page at the end of list
   useEffect(() => {
     const targetIdx = pendingAdvanceIndexRef.current;
     if (targetIdx === null) return;
@@ -234,123 +328,15 @@ export function LightboxModal() {
     }
   }, [list, sourceLoading, lightboxSource, openLightbox, showToast, t.lightbox.endOfResults]);
 
+  // Load comments lazily when switching to Comments tab
   useEffect(() => {
-    const autoStrip = Boolean(
-      post && post.media_kind !== "video" && isLongStrip(post.width, post.height)
-    );
-    manualReaderOverrideRef.current = false;
-    showScrollTopRef.current = false;
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-    setReaderMode(autoStrip);
-    setUseOriginal(autoStrip);
-    setReaderWidthPx(null);
-    setNaturalDims(null);
-    setImgFailed(false);
-    setImgLoading(Boolean(post && post.media_kind !== "video"));
-    setRetryNonce(0);
-    setShowScrollTop(false);
-    setAutoScrollSpeed(0);
-    setInfoTab("details");
-    setComments([]);
-    if (progressBarRef.current) {
-      progressBarRef.current.style.transform = "scaleX(0)";
-    }
-    if (progressLabelRef.current) {
-      progressLabelRef.current.textContent = "0%";
-    }
-    if (readerScrollRef.current) {
-      readerScrollRef.current.scrollTop = 0;
-    }
-    if (post) {
-      void api
-        .getPostCollections(post.site, post.id)
-        .then(setPostCollectionIds)
-        .catch(() => setPostCollectionIds([]));
-    }
-  }, [post?.uid]);
-
-  // Track stage width for crisp Reader Mode layout (including info sidebar toggles & window resizes)
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el || !post) return;
-    const sync = () => {
-      if (el.clientWidth > 0) setStageWidth(el.clientWidth);
-    };
-    sync();
-    const ro = new ResizeObserver(sync);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [post?.uid, showInfo]);
-
-  // Smooth rAF auto-scroll for reading very tall comic/webtoon strips hands-free
-  useEffect(() => {
-    if (!readerMode || autoScrollSpeed === 0) return;
-    const speed = AUTO_SCROLL_PX_PER_SEC[autoScrollSpeed];
-    let rafId = 0;
-    let lastTs = performance.now();
-
-    const step = (now: number) => {
-      const dt = Math.min(100, Math.max(0, now - lastTs));
-      lastTs = now;
-      const scroller = readerScrollRef.current;
-      if (scroller) {
-        const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-        if (maxScroll > 0 && scroller.scrollTop < maxScroll - 1) {
-          scroller.scrollTop = Math.min(maxScroll, scroller.scrollTop + (speed * dt) / 1000);
-          rafId = window.requestAnimationFrame(step);
-          return;
-        }
-      }
-      setAutoScrollSpeed(0);
-    };
-
-    rafId = window.requestAnimationFrame(step);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [readerMode, autoScrollSpeed]);
-
-  useEffect(() => {
-    return () => {
-      if (readerProgressRafRef.current !== null) {
-        window.cancelAnimationFrame(readerProgressRafRef.current);
-      }
-    };
-  }, []);
-
-  const toggleReaderMode = () => {
-    if (!post || post.media_kind === "video") return;
-    manualReaderOverrideRef.current = true;
-    showScrollTopRef.current = false;
-    setReaderMode((prev) => {
-      const next = !prev;
-      if (next) {
-        setZoom(1);
-        setPan({ x: 0, y: 0 });
-        setReaderWidthPx(null);
-        setShowScrollTop(false);
-        setAutoScrollSpeed(0);
-        if (progressBarRef.current) progressBarRef.current.style.transform = "scaleX(0)";
-        if (progressLabelRef.current) progressLabelRef.current.textContent = "0%";
-        if (!useOriginal && post.file_url && post.file_url !== post.sample_url) {
-          setUseOriginal(true);
-          setImgLoading(true);
-          setImgFailed(false);
-        }
-      } else {
-        setAutoScrollSpeed(0);
-      }
-      return next;
-    });
-  };
-
-  useEffect(() => {
-    if (!post || infoTab !== "comments") return;
+    if (!post || !showInfo || infoTab !== "comments") return;
     let cancelled = false;
     setCommentsLoading(true);
     void api
       .getPostComments(post.site, post.id)
-      .then((list) => {
-        if (!cancelled) setComments(list);
+      .then((items) => {
+        if (!cancelled) setComments(items);
       })
       .catch(() => {
         if (!cancelled) setComments([]);
@@ -361,62 +347,135 @@ export function LightboxModal() {
     return () => {
       cancelled = true;
     };
-  }, [post, infoTab]);
+  }, [post, showInfo, infoTab]);
 
-  const triggerLoadMoreAndAdvance = () => {
+  useEffect(() => {
+    return () => {
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerLoadMore = useCallback(() => {
     if (!canLoadMore || sourceLoading) return;
-    pendingAdvanceIndexRef.current = list.length;
     if (lightboxSource === "feed") {
       void loadMoreFeed();
     } else if (lightboxSource === "site_favorites") {
       void loadSiteFavorites(true);
     }
-  };
+  }, [canLoadMore, sourceLoading, lightboxSource, loadMoreFeed, loadSiteFavorites]);
 
-  const goPrev = () => {
+  const triggerLoadMoreAndAdvance = useCallback(() => {
+    if (!canLoadMore || sourceLoading) return;
+    pendingAdvanceIndexRef.current = list.length;
+    triggerLoadMore();
+  }, [canLoadMore, sourceLoading, list.length, triggerLoadMore]);
+
+  const goToIndex = useCallback(
+    (nextIndex: number, opts?: { hideChrome?: boolean; scrollWeb?: boolean }) => {
+      const clamped = Math.max(0, Math.min(list.length - 1, nextIndex));
+      const target = list[clamped];
+      if (!target) return;
+      pendingAdvanceIndexRef.current = null;
+      openLightbox(target.uid, lightboxSource);
+      if (opts?.scrollWeb && isWebMode) {
+        webStreamRef.current?.scrollToIndex(clamped, "instant");
+      }
+      if (opts?.hideChrome && readerPrefs.autoHideChromeOnTurn) {
+        setChromeVisible(false);
+      }
+    },
+    [list, openLightbox, lightboxSource, isWebMode, readerPrefs.autoHideChromeOnTurn]
+  );
+
+  const goPrev = useCallback(() => {
     pendingAdvanceIndexRef.current = null;
-    if (currentIndex > 0) openLightbox(list[currentIndex - 1].uid, lightboxSource);
-  };
-  const goNext = () => {
+    if (currentIndex > 0) {
+      openLightbox(list[currentIndex - 1].uid, lightboxSource);
+      if (readerPrefs.autoHideChromeOnTurn) setChromeVisible(false);
+    }
+  }, [currentIndex, list, openLightbox, lightboxSource, readerPrefs.autoHideChromeOnTurn]);
+
+  const goNext = useCallback(() => {
     if (currentIndex >= 0 && currentIndex < list.length - 1) {
       pendingAdvanceIndexRef.current = null;
       openLightbox(list[currentIndex + 1].uid, lightboxSource);
+      if (readerPrefs.autoHideChromeOnTurn) setChromeVisible(false);
     } else if (currentIndex === list.length - 1 && canLoadMore) {
       triggerLoadMoreAndAdvance();
     }
-  };
+  }, [
+    currentIndex,
+    list,
+    openLightbox,
+    lightboxSource,
+    canLoadMore,
+    triggerLoadMoreAndAdvance,
+    readerPrefs.autoHideChromeOnTurn,
+  ]);
+
+  // Unified mobile back-button / iOS edge-back priority inside the Reader
+  useEffect(() => {
+    if (!isOpen) return;
+    const onReaderBack = (e: Event) => {
+      e.preventDefault();
+      if (showReaderSettings) {
+        setShowReaderSettings(false);
+      } else if (showInfo) {
+        setShowInfo(false);
+      } else {
+        closeLightbox();
+      }
+    };
+    window.addEventListener("bp:reader-back", onReaderBack);
+    return () => window.removeEventListener("bp:reader-back", onReaderBack);
+  }, [isOpen, showReaderSettings, showInfo, closeLightbox]);
+
+  // Native hardware volume-key paging listener (Android Window.Callback + iOS AVAudioSession)
+  useEffect(() => {
+    if (!isOpen || !readerPrefs.volumeKeys) return;
+    const onVolumeKey = (e: Event) => {
+      const detail = (e as CustomEvent<{ direction?: "up" | "down" }>).detail;
+      const dir = detail?.direction;
+      if (dir !== "up" && dir !== "down") return;
+      const forward = readerPrefs.volumeKeysReverse ? dir === "up" : dir === "down";
+      if (isWebMode) {
+        webStreamRef.current?.scrollByStep(forward ? 1 : -1);
+        if (readerPrefs.autoHideChromeOnTurn) setChromeVisible(false);
+      } else if (!isVideo) {
+        if (forward) goNext();
+        else goPrev();
+      }
+    };
+    window.addEventListener("bp:volume-key", onVolumeKey);
+    return () => window.removeEventListener("bp:volume-key", onVolumeKey);
+  }, [
+    isOpen,
+    readerPrefs.volumeKeys,
+    readerPrefs.volumeKeysReverse,
+    readerPrefs.autoHideChromeOnTurn,
+    isWebMode,
+    isVideo,
+    goNext,
+    goPrev,
+  ]);
 
   const effectiveNaturalW = naturalDims?.w ?? post?.width ?? 0;
   const effectiveNaturalH = naturalDims?.h ?? post?.height ?? 0;
-  const effectiveReaderWidth = useMemo(() => {
-    if (!post) return 800;
-    if (readerWidthPx !== null) return readerWidthPx;
-    return computeReaderInitialWidth(effectiveNaturalW || post.width, stageWidth);
-  }, [post, readerWidthPx, effectiveNaturalW, stageWidth]);
+  const postIsStrip = Boolean(
+    post && !isVideo && isLongStrip(effectiveNaturalW || post.width, effectiveNaturalH || post.height)
+  );
+  const pagedScrollsVertically =
+    !isWebMode &&
+    !isVideo &&
+    (readerPrefs.fit === "width" || readerPrefs.fit === "original" || postIsStrip);
 
-  const adjustReaderWidth = (factor: number) => {
-    const baseW = effectiveNaturalW || post?.width || 800;
-    const maxW = Math.max(Math.round(baseW * 2.5), Math.round(stageWidth * 2), 2400);
-    setReaderWidthPx((prev) => {
-      const current = prev ?? computeReaderInitialWidth(baseW, stageWidth);
-      return Math.max(320, Math.min(maxW, Math.round(current * factor)));
-    });
-  };
-
-  // Native non-passive wheel listener:
-  // - Fit Screen mode: wheel zooms image cleanly without Chromium passive warnings
-  // - Reader mode: plain wheel scrolls vertically naturally; Ctrl+Wheel adjusts strip width
+  // Desktop non-passive wheel zoom in paged fit-screen mode
   useEffect(() => {
     const el = stageRef.current;
-    if (!el || !post || post.media_kind === "video") return;
+    if (!el || !post || isWebMode || isVideo || pagedScrollsVertically) return;
     const onWheel = (e: WheelEvent) => {
-      if (readerMode) {
-        if (e.ctrlKey || e.metaKey) {
-          e.preventDefault();
-          adjustReaderWidth(e.deltaY < 0 ? 1.1 : 0.9);
-        }
-        return;
-      }
       e.preventDefault();
       const delta = e.deltaY < 0 ? 0.2 : -0.2;
       setZoom((z) => {
@@ -427,9 +486,9 @@ export function LightboxModal() {
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [post, readerMode, effectiveNaturalW, stageWidth]);
+  }, [post, isWebMode, isVideo, pagedScrollsVertically]);
 
-  // Keyboard shortcuts (images, long-strip reader & video scrubbing/intro skip)
+  // Keyboard shortcuts (works on Windows & external keyboards)
   useEffect(() => {
     if (!post) return;
     const onKey = (e: KeyboardEvent) => {
@@ -438,7 +497,6 @@ export function LightboxModal() {
       if (appState.cmdkOpen || appState.authModalOpen || appState.onboardingOpen) return;
       if (document.querySelector('[role="menu"]')) return;
 
-      // Ctrl+ArrowLeft / Ctrl+ArrowRight ALWAYS switches posts (including on videos!)
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         if (e.key === "ArrowLeft") {
           e.preventDefault();
@@ -455,21 +513,30 @@ export function LightboxModal() {
         return;
       }
       if (e.altKey) return;
-      const isVideo = post.media_kind === "video";
 
       if (e.key === "Escape") {
         if (document.fullscreenElement) return;
         e.preventDefault();
-        closeLightbox();
+        e.stopPropagation();
+        if (showReaderSettings) setShowReaderSettings(false);
+        else if (showInfo) setShowInfo(false);
+        else closeLightbox();
         return;
       }
-      if (e.key === "i" || e.key === "I" || e.code === "KeyI") {
+      if (e.code === "KeyH") {
+        e.preventDefault();
+        setChromeVisible((v) => !v);
+        return;
+      }
+      if (e.code === "KeyI") {
+        e.preventDefault();
+        setShowReaderSettings(false);
         setShowInfo((v) => !v);
         return;
       }
-      if (!isVideo && e.code === "KeyR") {
+      if (e.code === "KeyR") {
         e.preventDefault();
-        toggleReaderMode();
+        updateReaderPrefs({ mode: isWebMode ? "paged" : "web" });
         return;
       }
       if (e.code === "KeyF") {
@@ -480,56 +547,65 @@ export function LightboxModal() {
         void enqueueDownloads([post]);
         return;
       }
-      if (!isVideo) {
-        if (readerMode && readerScrollRef.current) {
-          const scroller = readerScrollRef.current;
-          const pageStep = Math.max(240, Math.round(scroller.clientHeight * 0.82));
-          if (e.key === "ArrowDown") {
-            e.preventDefault();
-            scroller.scrollBy({ top: 180, behavior: "smooth" });
-            return;
-          }
-          if (e.key === "ArrowUp") {
-            e.preventDefault();
-            scroller.scrollBy({ top: -180, behavior: "smooth" });
-            return;
-          }
-          if (e.key === "PageDown" || (e.key === " " && !e.shiftKey)) {
-            e.preventDefault();
-            scroller.scrollBy({ top: pageStep, behavior: "smooth" });
-            return;
-          }
-          if (e.key === "PageUp" || (e.key === " " && e.shiftKey)) {
-            e.preventDefault();
-            scroller.scrollBy({ top: -pageStep, behavior: "smooth" });
-            return;
-          }
-          if (e.key === "Home") {
-            e.preventDefault();
-            scroller.scrollTo({ top: 0, behavior: "smooth" });
-            return;
-          }
-          if (e.key === "End") {
-            e.preventDefault();
-            scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
-            return;
-          }
+
+      if (isWebMode) {
+        if (e.key === "ArrowDown" || e.key === "PageDown" || (e.key === " " && !e.shiftKey)) {
+          e.preventDefault();
+          webStreamRef.current?.scrollByStep(1);
+          return;
         }
+        if (e.key === "ArrowUp" || e.key === "PageUp" || (e.key === " " && e.shiftKey)) {
+          e.preventDefault();
+          webStreamRef.current?.scrollByStep(-1);
+          return;
+        }
+        return;
+      }
+
+      if (!isVideo) {
+        const isRtl = readerPrefs.direction === "rtl";
         if (e.key === "ArrowLeft" || e.code === "KeyA") {
           e.preventDefault();
-          goPrev();
+          if (isRtl) goNext();
+          else goPrev();
           return;
         }
         if (e.key === "ArrowRight" || e.code === "KeyD") {
           e.preventDefault();
-          goNext();
+          if (isRtl) goPrev();
+          else goNext();
           return;
+        }
+        if (pagedScrollsVertically && pagedScrollRef.current) {
+          const scroller = pagedScrollRef.current;
+          const pageStep = Math.max(240, Math.round(scroller.clientHeight * 0.8));
+          if (e.key === "ArrowDown" || e.key === "PageDown" || (e.key === " " && !e.shiftKey)) {
+            e.preventDefault();
+            scroller.scrollBy({ top: e.key === "ArrowDown" ? 180 : pageStep, behavior: "smooth" });
+          } else if (e.key === "ArrowUp" || e.key === "PageUp" || (e.key === " " && e.shiftKey)) {
+            e.preventDefault();
+            scroller.scrollBy({ top: e.key === "ArrowUp" ? -180 : -pageStep, behavior: "smooth" });
+          }
         }
       }
     };
     window.addEventListener("keydown", onKey, { capture: true });
     return () => window.removeEventListener("keydown", onKey, { capture: true });
-  }, [post, currentIndex, list, lightboxSource, readerMode, useOriginal, canLoadMore, sourceLoading]);
+  }, [
+    post,
+    isWebMode,
+    isVideo,
+    pagedScrollsVertically,
+    readerPrefs.direction,
+    showInfo,
+    showReaderSettings,
+    closeLightbox,
+    updateReaderPrefs,
+    toggleSiteFavorite,
+    enqueueDownloads,
+    goPrev,
+    goNext,
+  ]);
 
   const groupedTags = useMemo(() => {
     if (!post) return [];
@@ -545,42 +621,44 @@ export function LightboxModal() {
     }));
   }, [post]);
 
+  const handleStageTapAt = useCallback(
+    (clientX: number) => {
+      if (isWebMode || isVideo) {
+        setChromeVisible((v) => !v);
+        return;
+      }
+      if (!readerPrefs.tapZones || zoom > 1.02) {
+        setChromeVisible((v) => !v);
+        return;
+      }
+      const rect = stageRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) {
+        setChromeVisible((v) => !v);
+        return;
+      }
+      const rel = (clientX - rect.left) / rect.width;
+      const isRtl = readerPrefs.direction === "rtl";
+      if (rel < 0.3) {
+        if (isRtl) goNext();
+        else goPrev();
+      } else if (rel > 0.7) {
+        if (isRtl) goPrev();
+        else goNext();
+      } else {
+        setChromeVisible((v) => !v);
+      }
+    },
+    [isWebMode, isVideo, readerPrefs.tapZones, readerPrefs.direction, zoom, goNext, goPrev]
+  );
+
   if (!post) return null;
 
-  const isVideo = post.media_kind === "video";
   const imageRawUrl = useOriginal ? post.file_url : post.sample_url || post.file_url;
   const videoRawUrl = isVideo ? (pickVideoUrls(post)[0] ?? post.file_url ?? post.sample_url) : "";
-  // Keep originals out of the thumbnail LRU disk cache so huge 15-35 MB strips never evict feed thumbnails
   const mediaSrc = isVideo
     ? mediaProxyUrl(videoRawUrl, false)
     : mediaProxyUrl(imageRawUrl, !useOriginal);
-
   const safeSource = post.source ? parseSafeHttpsUrl(post.source) : null;
-  const readerScalePct =
-    effectiveNaturalW > 0 ? Math.round((effectiveReaderWidth / effectiveNaturalW) * 100) : 100;
-
-  // Zero-re-render DOM-ref scroll progress updates so scrolling 14000px-27700px strips stays rock-solid 60fps
-  const handleReaderScroll = () => {
-    if (readerProgressRafRef.current !== null) return;
-    readerProgressRafRef.current = window.requestAnimationFrame(() => {
-      readerProgressRafRef.current = null;
-      const el = readerScrollRef.current;
-      if (!el) return;
-      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-      const ratio = maxScroll > 0 ? Math.min(1, Math.max(0, el.scrollTop / maxScroll)) : 0;
-      if (progressBarRef.current) {
-        progressBarRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
-      }
-      if (progressLabelRef.current) {
-        progressLabelRef.current.textContent = `${Math.round(ratio * 100)}%`;
-      }
-      const nextShowTop = el.scrollTop > 320;
-      if (nextShowTop !== showScrollTopRef.current) {
-        showScrollTopRef.current = nextShowTop;
-        setShowScrollTop(nextShowTop);
-      }
-    });
-  };
 
   const categoryTitle = (cat: TagCategory): string => {
     switch (cat) {
@@ -597,337 +675,302 @@ export function LightboxModal() {
     }
   };
 
+  const sliderMax = Math.max(0, list.length - 1);
+  const sliderStyle = {
+    "--attr-min": 0,
+    "--attr-max": Math.max(1, sliderMax),
+    "--control-value": Math.max(0, currentIndex),
+  } as CSSProperties;
+
+  const pagedImageClass =
+    readerPrefs.fit === "width" || postIsStrip
+      ? "block w-full max-w-full h-auto select-none"
+      : readerPrefs.fit === "height"
+        ? "block h-full max-h-full w-auto max-w-none select-none"
+        : readerPrefs.fit === "original"
+          ? "block max-w-none h-auto select-none"
+          : "max-h-full max-w-full select-none object-contain";
+
+  const handleDialogClose = () => {
+    if (showReaderSettings) {
+      setShowReaderSettings(false);
+    } else if (showInfo) {
+      setShowInfo(false);
+    } else {
+      closeLightbox();
+    }
+  };
+
+  const isRtlPaged = !isWebMode && readerPrefs.direction === "rtl";
+
   return (
     <ModalDialog
-      open={Boolean(post)}
-      onClose={closeLightbox}
+      open={isOpen}
+      onClose={handleDialogClose}
       labelledBy={titleId}
       className={
         isMobileLayout
           ? "bp-lightbox-dialog h-[100dvh] w-[100vw] max-w-none max-h-none"
-          : "bp-lightbox-dialog h-[calc(100dvh-24px)] w-[calc(100vw-24px)] max-w-none"
+          : "bp-lightbox-dialog h-[100dvh] w-[100vw] max-w-none max-h-none"
       }
     >
       <div
-        className={`flex h-full w-full flex-col overflow-hidden bg-bg ${
-          isMobileLayout ? "rounded-none border-0" : "rounded-card border border-line-strong"
-        }`}
+        className={`relative flex h-full w-full flex-col overflow-hidden ${readerBgClass(readerPrefs.bg)}`}
       >
-        {/* Top Lightbox Chrome */}
-        <div
+        {/* Top Floating Reader Chrome — compact single-row, zero overlap on 360px+ phones */}
+        <header
           style={
             isMobileLayout
               ? {
                   paddingTop: "var(--safe-top)",
-                  paddingLeft: "max(0.75rem, var(--safe-left))",
-                  paddingRight: "max(0.75rem, var(--safe-right))",
+                  paddingLeft: "max(0.5rem, var(--safe-left))",
+                  paddingRight: "max(0.5rem, var(--safe-right))",
                 }
               : undefined
           }
-          className={`relative flex shrink-0 items-center justify-between gap-2 border-b border-line bg-panel ${
-            isMobileLayout ? "min-h-[48px] py-1" : "h-11 px-3"
+          className={`bp-reader-bar-top absolute inset-x-0 top-0 z-20 flex min-h-[48px] items-center justify-between gap-2 border-b border-line bg-panel/95 px-2.5 py-1.5 ${
+            chromeVisible ? "" : "bp-reader-bar-hidden"
           }`}
         >
-          {!isVideo && readerMode && (
-            <div
-              ref={progressBarRef}
-              style={{ transform: "scaleX(0)" }}
-              className="pointer-events-none absolute bottom-0 left-0 h-[2px] w-full origin-left bg-fg/75"
-            />
-          )}
-          <div className="flex min-w-0 items-center gap-2">
-            <h2 id={titleId} className="tnum font-mono text-[13px] font-semibold text-fg">
-              #{post.id}
-            </h2>
-            <span className="tnum rounded-badge bg-raised px-1.5 py-0.5 font-mono text-[11px] text-muted">
-              {effectiveNaturalW || post.width}×{effectiveNaturalH || post.height} ·{" "}
-              {post.file_ext.toUpperCase()}
-            </span>
-            <span className="tnum text-[11.5px] text-faint">
-              {currentIndex + 1} / {list.length}
-            </span>
-            {!isVideo && readerMode && (
-              <span
-                ref={progressLabelRef}
-                className="tnum rounded-badge bg-raised px-1.5 py-0.5 font-mono text-[11px] text-fg"
-              >
-                0%
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1">
-            {!isVideo && (
-              <>
-                <button
-                  type="button"
-                  onClick={toggleReaderMode}
-                  title={t.lightbox.readerToggleTip}
-                  className={`flex items-center gap-1 rounded-ctl px-2 py-1 text-[11.5px] font-medium transition-colors ${
-                    readerMode ? "bg-accent text-accent-fg" : "bg-raised text-muted hover:text-fg"
-                  }`}
-                >
-                  <ScrollText className="h-3.5 w-3.5" />
-                  <span>{t.lightbox.readerMode}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUseOriginal((v) => !v);
-                    setImgLoading(true);
-                    setImgFailed(false);
-                  }}
-                  className={`rounded-ctl px-2 py-1 text-[11.5px] font-medium transition-colors ${
-                    useOriginal ? "bg-active text-fg" : "bg-raised text-muted hover:text-fg"
-                  }`}
-                >
-                  {useOriginal ? t.lightbox.original : t.lightbox.sample}
-                </button>
-                {readerMode ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => adjustReaderWidth(0.9)}
-                      className="rounded-badge p-1.5 text-muted hover:bg-raised hover:text-fg"
-                    >
-                      <ZoomOut className="h-3.5 w-3.5" />
-                    </button>
-                    <span className="tnum w-11 text-center font-mono text-[11.5px] text-muted">
-                      {readerScalePct}%
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => adjustReaderWidth(1.1)}
-                      className="rounded-badge p-1.5 text-muted hover:bg-raised hover:text-fg"
-                    >
-                      <ZoomIn className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setReaderWidthPx(effectiveNaturalW || post.width)}
-                      title={t.lightbox.actualSize}
-                      className="rounded-ctl bg-raised px-1.5 py-1 font-mono text-[11px] text-muted hover:bg-hover hover:text-fg"
-                    >
-                      1:1
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setReaderWidthPx(Math.max(320, Math.floor(stageWidth - 36)))}
-                      title={t.lightbox.fitWidth}
-                      className="rounded-badge p-1.5 text-muted hover:bg-raised hover:text-fg"
-                    >
-                      <Maximize2 className="h-3.5 w-3.5" />
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
-                      className="rounded-badge p-1.5 text-muted hover:bg-raised hover:text-fg"
-                    >
-                      <ZoomOut className="h-3.5 w-3.5" />
-                    </button>
-                    <span className="tnum w-10 text-center font-mono text-[11.5px] text-muted">
-                      {Math.round(zoom * 100)}%
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setZoom((z) => Math.min(5, +(z + 0.25).toFixed(2)))}
-                      className="rounded-badge p-1.5 text-muted hover:bg-raised hover:text-fg"
-                    >
-                      <ZoomIn className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setZoom(1);
-                        setPan({ x: 0, y: 0 });
-                      }}
-                      title={t.lightbox.fit}
-                      className="rounded-badge p-1.5 text-muted hover:bg-raised hover:text-fg"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                    </button>
-                  </>
-                )}
-              </>
-            )}
-
-            {isVideo && (
-              <button
-                type="button"
-                onClick={() => {
-                  const vid = videoRef.current;
-                  if (vid) vid.currentTime = Math.min(vid.duration || 999, vid.currentTime + 5);
-                }}
-                title="+5s"
-                className="flex items-center gap-1 rounded-ctl bg-raised px-2 py-1 text-[11.5px] text-muted hover:bg-hover hover:text-fg"
-              >
-                <SkipForward className="h-3.5 w-3.5" />
-                <span>+5s</span>
-              </button>
-            )}
-
-            {lightboxSource === "site_favorites" ? (
-              <button
-                type="button"
-                onClick={() => {
-                  void removeSiteFavorite(post);
-                  closeLightbox();
-                }}
-                title={t.lightbox.removeSiteFavorite}
-                className="flex h-7 items-center gap-1 rounded-ctl bg-raised px-2 text-[11.5px] text-danger hover:bg-danger/15"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void toggleSiteFavorite(post)}
-                title={
-                  siteFavoriteIds[post.uid]
-                    ? t.lightbox.removeSiteFavorite
-                    : t.lightbox.siteFavorite
-                }
-                className={`flex h-7 items-center gap-1 rounded-ctl bg-raised px-2 text-[11.5px] hover:bg-hover ${
-                  siteFavoriteIds[post.uid]
-                    ? "text-danger"
-                    : "text-muted hover:text-danger"
-                }`}
-              >
-                <Heart
-                  className={`h-3.5 w-3.5 ${siteFavoriteIds[post.uid] ? "fill-current" : ""}`}
-                />
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => void enqueueDownloads([post])}
-              title={t.lightbox.download}
-              className="flex h-7 items-center gap-1 rounded-ctl bg-raised px-2.5 text-[11.5px] font-medium text-fg hover:bg-hover"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{t.lightbox.download}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowInfo((v) => !v)}
-              title={t.lightbox.infoPanel}
-              className={`rounded-badge p-1.5 transition-colors ${
-                showInfo ? "bg-active text-fg" : "text-muted hover:bg-raised hover:text-fg"
-              }`}
-            >
-              <Info className="h-4 w-4" />
-            </button>
-
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <button
               type="button"
               onClick={closeLightbox}
-              aria-label={t.topbar.close}
-              className="rounded-badge p-1.5 text-muted hover:bg-danger/20 hover:text-danger"
+              aria-label={t.lightbox.backToFeed}
+              title={t.lightbox.backToFeed}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ctl text-fg hover:bg-raised"
             >
-              <X className="h-4 w-4" />
+              <ArrowLeft className="h-4 w-4" />
             </button>
+            <div className="flex min-w-0 items-baseline gap-1.5 overflow-hidden">
+              <h2
+                id={titleId}
+                className="tnum truncate font-mono text-[13px] font-semibold text-fg"
+              >
+                #{post.id}
+              </h2>
+              <span className="tnum shrink-0 rounded-badge bg-raised px-1.5 py-0.5 font-mono text-[11px] text-muted">
+                {currentIndex + 1}/{list.length}
+              </span>
+              {!isMobileLayout && (
+                <span className="tnum hidden shrink-0 rounded-badge bg-canvas px-1.5 py-0.5 font-mono text-[11px] text-faint sm:inline">
+                  {effectiveNaturalW || post.width}×{effectiveNaturalH || post.height} ·{" "}
+                  {post.file_ext.toUpperCase()}
+                </span>
+              )}
+            </div>
           </div>
-        </div>
 
-        {/* Main Viewer Body */}
+          <div className="flex shrink-0 items-center gap-1">
+            {/* Quick Paged <-> Webtoon mode toggle */}
+            <button
+              type="button"
+              onClick={() => updateReaderPrefs({ mode: isWebMode ? "paged" : "web" })}
+              title={t.lightbox.readingMode}
+              className={`flex h-9 shrink-0 items-center gap-1.5 rounded-ctl px-2.5 text-[12px] font-medium transition-colors ${
+                isWebMode
+                  ? "bg-accent text-accent-fg"
+                  : "bg-raised text-fg hover:bg-hover"
+              }`}
+            >
+              {isWebMode ? (
+                <ScrollText className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <BookOpen className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span className="whitespace-nowrap">
+                {isWebMode ? t.lightbox.modeWeb : t.lightbox.modePaged}
+              </span>
+            </button>
+
+            {/* Reader Settings (MangaLib gear) */}
+            <button
+              type="button"
+              onClick={() => {
+                setShowInfo(false);
+                setShowReaderSettings((v) => !v);
+              }}
+              aria-label={t.lightbox.readerSettings}
+              title={t.lightbox.readerSettings}
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-ctl transition-colors ${
+                showReaderSettings
+                  ? "bg-active text-fg"
+                  : "bg-raised text-muted hover:bg-hover hover:text-fg"
+              }`}
+            >
+              <Settings2 className="h-4 w-4" />
+            </button>
+
+            {!isMobileLayout && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setChromeVisible(false)}
+                  aria-label={t.lightbox.hideUi}
+                  title={t.lightbox.hideUi}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ctl bg-raised text-muted hover:bg-hover hover:text-fg"
+                >
+                  <EyeOff className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={closeLightbox}
+                  aria-label={t.topbar.close}
+                  title={t.topbar.close}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ctl text-muted hover:bg-danger/20 hover:text-danger"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </>
+            )}
+          </div>
+        </header>
+
+        {/* Main Full-Bleed Viewer Stage */}
         <div className="relative flex min-h-0 flex-1">
-          {/* Media Stage */}
           <div
             ref={stageRef}
-            className="bp-gpu-isolated relative flex min-w-0 flex-1 items-center justify-center overflow-hidden bg-bg"
-            style={{ touchAction: readerMode ? "pan-y pinch-zoom" : "none" }}
+            className="bp-gpu-isolated relative flex min-w-0 flex-1 items-center justify-center overflow-hidden"
+            style={{
+              touchAction: isWebMode || pagedScrollsVertically ? "pan-y pinch-zoom" : "none",
+            }}
             onTouchStart={(e) => {
-              if (isVideo || readerMode) return;
+              if (isWebMode || isVideo) return;
+              if ((e.target as HTMLElement).closest("button, input, a")) return;
               if (e.touches.length === 2) {
+                if (singleTapTimerRef.current !== null) {
+                  window.clearTimeout(singleTapTimerRef.current);
+                  singleTapTimerRef.current = null;
+                }
                 const dx = e.touches[0].clientX - e.touches[1].clientX;
                 const dy = e.touches[0].clientY - e.touches[1].clientY;
                 touchStateRef.current = {
                   mode: "pinch",
                   startX: (e.touches[0].clientX + e.touches[1].clientX) / 2,
                   startY: (e.touches[0].clientY + e.touches[1].clientY) / 2,
+                  lastX: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+                  lastY: (e.touches[0].clientY + e.touches[1].clientY) / 2,
                   panX: pan.x,
                   panY: pan.y,
                   pinchDist: Math.max(1, Math.hypot(dx, dy)),
                   pinchZoom: zoom,
+                  moved: true,
                 };
               } else if (e.touches.length === 1) {
                 const t0 = e.touches[0];
                 const now = Date.now();
-                if (now - lastTapAtRef.current < 280) {
+                if (now - lastTapAtRef.current < 260) {
+                  if (singleTapTimerRef.current !== null) {
+                    window.clearTimeout(singleTapTimerRef.current);
+                    singleTapTimerRef.current = null;
+                  }
                   lastTapAtRef.current = 0;
-                  if (zoom > 1) {
+                  if (zoom > 1.05) {
                     setZoom(1);
                     setPan({ x: 0, y: 0 });
                   } else {
-                    setZoom(2);
+                    setZoom(2.2);
                   }
                   touchStateRef.current.mode = "none";
                   return;
                 }
                 lastTapAtRef.current = now;
+                const isLeftEdge = t0.clientX <= 22 && zoom <= 1.02 && currentIndex === 0;
                 touchStateRef.current = {
-                  mode: zoom > 1 ? "pan" : "swipe",
+                  mode: zoom > 1.02 ? "pan" : isLeftEdge ? "edge_back" : "tap_or_swipe",
                   startX: t0.clientX,
                   startY: t0.clientY,
+                  lastX: t0.clientX,
+                  lastY: t0.clientY,
                   panX: pan.x,
                   panY: pan.y,
                   pinchDist: 0,
                   pinchZoom: zoom,
+                  moved: false,
                 };
               }
             }}
             onTouchMove={(e) => {
-              if (isVideo || readerMode) return;
+              if (isWebMode || isVideo) return;
               const st = touchStateRef.current;
               if (st.mode === "pinch" && e.touches.length === 2) {
                 const dx = e.touches[0].clientX - e.touches[1].clientX;
                 const dy = e.touches[0].clientY - e.touches[1].clientY;
                 const dist = Math.max(1, Math.hypot(dx, dy));
-                const nextZoom = Math.max(1, Math.min(5, +(st.pinchZoom * (dist / st.pinchDist)).toFixed(2)));
+                const nextZoom = Math.max(
+                  1,
+                  Math.min(5, +(st.pinchZoom * (dist / st.pinchDist)).toFixed(2))
+                );
                 setZoom(nextZoom);
-                if (nextZoom <= 1.02) {
-                  setPan({ x: 0, y: 0 });
-                }
+                if (nextZoom <= 1.02) setPan({ x: 0, y: 0 });
               } else if (st.mode === "pan" && e.touches.length === 1) {
                 const t0 = e.touches[0];
+                st.moved = true;
                 setPan({
                   x: st.panX + (t0.clientX - st.startX),
                   y: st.panY + (t0.clientY - st.startY),
                 });
+              } else if (
+                (st.mode === "tap_or_swipe" || st.mode === "swipe_h" || st.mode === "edge_back") &&
+                e.touches.length === 1
+              ) {
+                const t0 = e.touches[0];
+                const dx = t0.clientX - st.startX;
+                const dy = t0.clientY - st.startY;
+                st.lastX = t0.clientX;
+                st.lastY = t0.clientY;
+                if (Math.hypot(dx, dy) > 10) {
+                  st.moved = true;
+                }
+                if (st.mode === "tap_or_swipe" && Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+                  st.mode = "swipe_h";
+                }
+                if (st.mode === "swipe_h") {
+                  setSwipeDragX(Math.max(-140, Math.min(140, dx * 0.55)));
+                }
               }
             }}
             onTouchEnd={(e) => {
-              if (isVideo || readerMode) return;
+              if (isWebMode || isVideo) return;
               const st = touchStateRef.current;
-              if (st.mode === "swipe" && e.changedTouches.length === 1) {
+              setSwipeDragX(0);
+              if (e.changedTouches.length === 1) {
                 const t0 = e.changedTouches[0];
                 const dx = t0.clientX - st.startX;
                 const dy = t0.clientY - st.startY;
-                if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.35) {
-                  if (dx > 0 && currentIndex > 0) goPrev();
-                  else if (dx < 0) goNext();
+                if (st.mode === "edge_back" && dx > 72 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                  closeLightbox();
+                } else if (
+                  (st.mode === "swipe_h" || st.mode === "tap_or_swipe") &&
+                  Math.abs(dx) > 54 &&
+                  Math.abs(dx) > Math.abs(dy) * 1.25
+                ) {
+                  if (dx > 0) {
+                    if (isRtlPaged) goNext();
+                    else goPrev();
+                  } else {
+                    if (isRtlPaged) goPrev();
+                    else goNext();
+                  }
+                } else if (!st.moved && (st.mode === "tap_or_swipe" || st.mode === "edge_back" || st.mode === "pan")) {
+                  const tapX = t0.clientX;
+                  if (singleTapTimerRef.current !== null) {
+                    window.clearTimeout(singleTapTimerRef.current);
+                  }
+                  singleTapTimerRef.current = window.setTimeout(() => {
+                    singleTapTimerRef.current = null;
+                    handleStageTapAt(tapX);
+                  }, 190);
                 }
               }
               touchStateRef.current.mode = "none";
             }}
             onMouseDown={(e) => {
-              if (isVideo || readerMode || zoom <= 1 || e.button !== 0) return;
+              if (isWebMode || isVideo || zoom <= 1 || e.button !== 0) return;
               setDragging(true);
               dragOrigin.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
             }}
             onMouseMove={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const nearEdge = isVideo
-                ? e.clientY <= rect.top + 44
-                : e.clientY >= rect.bottom - 44;
-              if (nearEdge !== hintHovered) {
-                setHintHovered(nearEdge);
-              }
               if (!dragging) return;
               setPan({
                 x: dragOrigin.current.panX + (e.clientX - dragOrigin.current.x),
@@ -935,51 +978,99 @@ export function LightboxModal() {
               });
             }}
             onMouseUp={() => setDragging(false)}
-            onMouseLeave={() => {
-              setDragging(false);
-              setHintHovered(false);
+            onMouseLeave={() => setDragging(false)}
+            onClick={(e) => {
+              if (isMobileLayout || isWebMode || isVideo) return;
+              if ((e.target as HTMLElement).closest("button, input, a, video")) return;
+              if (zoom > 1.02) return;
+              handleStageTapAt(e.clientX);
             }}
           >
-            {currentIndex > 0 && (
-              <button
-                type="button"
-                onClick={goPrev}
-                className="absolute left-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-panel/95 text-fg ring-1 ring-line-strong transition-colors hover:bg-hover"
-              >
-                <ChevronLeft className="h-5 w-5" />
-              </button>
-            )}
-            {currentIndex < list.length - 1 ? (
-              <button
-                type="button"
-                onClick={goNext}
-                className="absolute right-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-panel/95 text-fg ring-1 ring-line-strong transition-colors hover:bg-hover"
-              >
-                <ChevronRight className="h-5 w-5" />
-              </button>
-            ) : canLoadMore ? (
-              <button
-                type="button"
-                disabled={sourceLoading}
-                onClick={triggerLoadMoreAndAdvance}
-                title={t.lightbox.loadMoreNext}
-                className="absolute right-3 top-1/2 z-10 flex h-10 -translate-y-1/2 items-center gap-1.5 rounded-full bg-accent px-3.5 text-[12px] font-semibold text-accent-fg ring-1 ring-line-strong transition-opacity hover:opacity-90 disabled:opacity-70"
-              >
-                {sourceLoading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>{t.lightbox.loadingMore}</span>
-                  </>
-                ) : (
-                  <>
-                    <span>{t.lightbox.loadMoreNext}</span>
-                    <ChevronRight className="h-4 w-4" />
-                  </>
+            {/* Desktop navigation arrows (ONLY on desktop when chrome is visible; hidden on phones!) */}
+            {!isMobileLayout && !isWebMode && chromeVisible && (
+              <>
+                {(isRtlPaged ? currentIndex < list.length - 1 : currentIndex > 0) && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (isRtlPaged) goNext();
+                      else goPrev();
+                    }}
+                    aria-label={t.onboarding.back}
+                    className="absolute left-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-panel/90 text-fg ring-1 ring-line-strong transition-colors hover:bg-hover"
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                  </button>
                 )}
-              </button>
-            ) : null}
+                {(isRtlPaged ? currentIndex > 0 : currentIndex < list.length - 1) ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (isRtlPaged) goPrev();
+                      else goNext();
+                    }}
+                    aria-label={t.onboarding.next}
+                    className="absolute right-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-panel/90 text-fg ring-1 ring-line-strong transition-colors hover:bg-hover"
+                  >
+                    <ChevronRight className="h-5 w-5" />
+                  </button>
+                ) : !isRtlPaged && canLoadMore ? (
+                  <button
+                    type="button"
+                    disabled={sourceLoading}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      triggerLoadMoreAndAdvance();
+                    }}
+                    title={t.lightbox.loadMoreNext}
+                    className="absolute right-3 top-1/2 z-10 flex h-10 -translate-y-1/2 items-center gap-1.5 rounded-full bg-accent px-3.5 text-[12px] font-semibold text-accent-fg ring-1 ring-line-strong transition-opacity hover:opacity-90 disabled:opacity-70"
+                  >
+                    {sourceLoading ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>{t.lightbox.loadingMore}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>{t.lightbox.loadMoreNext}</span>
+                        <ChevronRight className="h-4 w-4" />
+                      </>
+                    )}
+                  </button>
+                ) : null}
+              </>
+            )}
 
-            {isVideo ? (
+            {/* Content Area: Continuous Web Stream OR Paged Single Viewer */}
+            {isWebMode ? (
+              <ReaderWebStream
+                key={`web-${lightboxSource}-${webMountKeyRef.current}`}
+                ref={webStreamRef}
+                list={list}
+                initialIndex={webInitialIndexRef.current}
+                activeIndex={currentIndex}
+                useOriginal={useOriginal}
+                prefs={readerPrefs}
+                canLoadMore={canLoadMore}
+                sourceLoading={sourceLoading}
+                onLoadMore={triggerLoadMore}
+                onActiveIndexChange={(idx) => {
+                  const nextPost = list[idx];
+                  if (nextPost && nextPost.uid !== lightboxPostUid) {
+                    openLightbox(nextPost.uid, lightboxSource);
+                  }
+                }}
+                onToggleChrome={() => setChromeVisible((v) => !v)}
+                onAutoHideChrome={() => setChromeVisible(false)}
+                defaultMuted={settings.video_muted_default}
+                autoSkipSecs={settings.video_auto_skip_secs}
+                language={settings.language}
+                isMobileLayout={isMobileLayout}
+                onDownload={(p) => void enqueueDownloads([p])}
+              />
+            ) : isVideo ? (
               <VideoPlayer
                 key={post.uid}
                 src={mediaSrc}
@@ -993,76 +1084,11 @@ export function LightboxModal() {
                 onNextPost={goNext}
                 onDownload={() => void enqueueDownloads([post])}
               />
-            ) : readerMode ? (
-              <div
-                ref={readerScrollRef}
-                onScroll={handleReaderScroll}
-                style={{ overflowAnchor: "none" }}
-                className="h-full w-full overflow-y-auto overflow-x-auto px-4 pb-16 pt-4"
-              >
-                {imgFailed ? (
-                  <div className="mx-auto mt-24 flex max-w-sm flex-col items-center gap-3 rounded-card border border-line-strong bg-panel p-6 text-center">
-                    <ImageOff className="h-6 w-6 text-danger" />
-                    <p className="text-[13px] font-medium text-fg">{t.lightbox.mediaLoadFailed}</p>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setImgFailed(false);
-                          setImgLoading(true);
-                          setRetryNonce((n) => n + 1);
-                        }}
-                        className="rounded-ctl bg-accent px-3 py-1.5 text-[12px] font-semibold text-accent-fg hover:opacity-90"
-                      >
-                        {t.lightbox.retryLoad}
-                      </button>
-                      {useOriginal && post.sample_url && post.sample_url !== post.file_url && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setUseOriginal(false);
-                            setImgFailed(false);
-                            setImgLoading(true);
-                          }}
-                          className="rounded-ctl bg-raised px-3 py-1.5 text-[12px] font-medium text-fg hover:bg-hover"
-                        >
-                          {t.lightbox.trySample}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="mx-auto flex justify-center">
-                    <img
-                      key={`${post.uid}-${useOriginal ? "orig" : "samp"}-${retryNonce}`}
-                      src={mediaSrc}
-                      alt={`#${post.id}`}
-                      decoding="async"
-                      draggable={false}
-                      style={{
-                        width: `${effectiveReaderWidth}px`,
-                        maxWidth: "none",
-                        height: "auto",
-                      }}
-                      onLoad={(e) => {
-                        const img = e.currentTarget;
-                        setImgLoading(false);
-                        setImgFailed(false);
-                        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                          setNaturalDims({ w: img.naturalWidth, h: img.naturalHeight });
-                        }
-                      }}
-                      onError={() => {
-                        setImgLoading(false);
-                        setImgFailed(true);
-                      }}
-                      className="block select-none bg-panel ring-1 ring-line"
-                    />
-                  </div>
-                )}
-              </div>
             ) : imgFailed ? (
-              <div className="flex max-w-sm flex-col items-center gap-3 rounded-card border border-line-strong bg-panel p-6 text-center">
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex max-w-sm flex-col items-center gap-3 rounded-card border border-line-strong bg-panel p-6 text-center"
+              >
                 <ImageOff className="h-6 w-6 text-danger" />
                 <p className="text-[13px] font-medium text-fg">{t.lightbox.mediaLoadFailed}</p>
                 <div className="flex items-center gap-2">
@@ -1092,6 +1118,42 @@ export function LightboxModal() {
                   )}
                 </div>
               </div>
+            ) : pagedScrollsVertically ? (
+              <div
+                ref={pagedScrollRef}
+                style={{ overflowAnchor: "none" }}
+                className="flex h-full w-full justify-center overflow-y-auto overflow-x-auto"
+              >
+                <img
+                  key={`${post.uid}-${useOriginal ? "orig" : "samp"}-${retryNonce}`}
+                  src={mediaSrc}
+                  alt={`#${post.id}`}
+                  decoding="async"
+                  draggable={false}
+                  style={{
+                    transform:
+                      swipeDragX !== 0
+                        ? `translate3d(${swipeDragX}px, 0, 0)`
+                        : zoom !== 1
+                          ? `scale(${zoom})`
+                          : undefined,
+                    transformOrigin: "top center",
+                  }}
+                  onLoad={(e) => {
+                    const img = e.currentTarget;
+                    setImgLoading(false);
+                    setImgFailed(false);
+                    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                      setNaturalDims({ w: img.naturalWidth, h: img.naturalHeight });
+                    }
+                  }}
+                  onError={() => {
+                    setImgLoading(false);
+                    setImgFailed(true);
+                  }}
+                  className={pagedImageClass}
+                />
+              </div>
             ) : (
               <img
                 key={`${post.uid}-${useOriginal ? "orig" : "samp"}-${retryNonce}`}
@@ -1104,102 +1166,41 @@ export function LightboxModal() {
                   setImgFailed(false);
                   if (img.naturalWidth > 0 && img.naturalHeight > 0) {
                     setNaturalDims({ w: img.naturalWidth, h: img.naturalHeight });
-                    if (
-                      !manualReaderOverrideRef.current &&
-                      isLongStrip(img.naturalWidth, img.naturalHeight)
-                    ) {
-                      setReaderMode(true);
-                      if (!useOriginal && post.file_url && post.file_url !== post.sample_url) {
-                        setUseOriginal(true);
-                        setImgLoading(true);
-                      }
-                    }
                   }
                 }}
                 onError={() => {
                   setImgLoading(false);
                   setImgFailed(true);
                 }}
-                onDoubleClick={() => {
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
                   if (zoom > 1) {
                     setZoom(1);
                     setPan({ x: 0, y: 0 });
                   } else {
-                    setZoom(2);
+                    setZoom(2.2);
                   }
                 }}
                 style={{
-                  transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-                  cursor: zoom > 1 ? (dragging ? "grabbing" : "grab") : "zoom-in",
+                  transform: `translate3d(${pan.x + swipeDragX}px, ${pan.y}px, 0) scale(${zoom})`,
+                  cursor: zoom > 1 ? (dragging ? "grabbing" : "grab") : "default",
                 }}
-                className="max-h-full max-w-full select-none object-contain transition-transform duration-75"
+                className={`${pagedImageClass} transition-transform duration-75`}
               />
             )}
 
-            {/* Loading badge for large images / multi-megabyte webtoon PNGs */}
-            {!isVideo && imgLoading && !imgFailed && (
+            {/* Loading spinner for high-res images */}
+            {!isWebMode && !isVideo && imgLoading && !imgFailed && (
               <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-card border border-line-strong bg-panel/95 px-3.5 py-2 text-[12px] text-fg">
                 <Loader2 className="h-4 w-4 animate-spin text-muted" />
                 <span>{useOriginal ? t.lightbox.loadingOriginal : t.lightbox.loadingMedia}</span>
               </div>
             )}
 
-            {/* Reader Mode floating controls (Auto-scroll + Back to Top) */}
-            {!isVideo && readerMode && !imgFailed && (
-              <div className="absolute bottom-9 right-4 z-10 flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setAutoScrollSpeed((s) => (((s + 1) % 4) as 0 | 1 | 2 | 3))
-                  }
-                  title={
-                    autoScrollSpeed > 0 ? t.lightbox.autoScrollStop : t.lightbox.autoScroll
-                  }
-                  className={`flex h-8 items-center gap-1.5 rounded-ctl border px-2.5 text-[11.5px] font-medium transition-colors ${
-                    autoScrollSpeed > 0
-                      ? "border-line-strong bg-accent text-accent-fg"
-                      : "border-line-strong bg-panel/95 text-fg hover:bg-hover"
-                  }`}
-                >
-                  {autoScrollSpeed > 0 ? (
-                    <Pause className="h-3.5 w-3.5" />
-                  ) : (
-                    <Play className="h-3.5 w-3.5" />
-                  )}
-                  <span className="tnum font-mono">
-                    {autoScrollSpeed > 0 ? `${autoScrollSpeed}×` : t.lightbox.autoScroll}
-                  </span>
-                </button>
-                {showScrollTop && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAutoScrollSpeed(0);
-                      readerScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
-                    }}
-                    title={t.lightbox.scrollTop}
-                    className="flex h-8 items-center gap-1 rounded-ctl border border-line-strong bg-panel/95 px-2.5 text-[11.5px] font-medium text-fg hover:bg-hover"
-                  >
-                    <ArrowUp className="h-3.5 w-3.5" />
-                    <span>{t.lightbox.scrollTop}</span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            {!isMobileLayout && (
-              <div
-                className={`pointer-events-none absolute ${
-                  isVideo ? "top-2" : "bottom-2"
-                } left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-pill border border-line bg-panel/95 px-3 py-1 text-[11px] text-muted transition-opacity duration-200 ${
-                  hintAutoVisible || hintHovered ? "opacity-100" : "opacity-0"
-                }`}
-              >
-                {isVideo
-                  ? t.lightbox.skipHint
-                  : readerMode
-                    ? t.lightbox.readerHint
-                    : t.lightbox.imgHint}
+            {/* Desktop shortcut toast on first open */}
+            {!isMobileLayout && hintAutoVisible && (
+              <div className="pointer-events-none absolute bottom-24 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-pill border border-line bg-panel/95 px-3 py-1 text-[11px] text-muted">
+                {isVideo ? t.lightbox.skipHint : `${t.lightbox.imgHint} · H UI`}
               </div>
             )}
           </div>
@@ -1214,15 +1215,20 @@ export function LightboxModal() {
               }
               className={
                 isMobileLayout
-                  ? "bp-gpu-isolated absolute inset-x-0 bottom-0 z-30 flex max-h-[68dvh] flex-col rounded-t-modal border-t border-line-strong bg-panel shadow-pop"
-                  : "bp-gpu-isolated flex w-[320px] shrink-0 flex-col border-l border-line bg-panel"
+                  ? "bp-gpu-isolated absolute inset-x-0 bottom-0 z-30 flex max-h-[72dvh] flex-col rounded-t-modal border-t border-line-strong bg-panel shadow-pop"
+                  : "bp-gpu-isolated z-30 flex w-[320px] shrink-0 flex-col border-l border-line bg-panel pt-12"
               }
             >
+              {isMobileLayout && (
+                <div className="flex justify-center pt-2">
+                  <span className="h-1 w-10 rounded-full bg-line-strong" />
+                </div>
+              )}
               <div className="flex items-center gap-1 border-b border-line p-2">
                 <button
                   type="button"
                   onClick={() => setInfoTab("details")}
-                  className={`flex-1 rounded-ctl py-1 text-[12px] font-medium transition-colors ${
+                  className={`flex-1 rounded-ctl py-1.5 text-[12px] font-medium transition-colors ${
                     infoTab === "details" ? "bg-active text-fg" : "text-muted hover:text-fg"
                   }`}
                 >
@@ -1231,19 +1237,26 @@ export function LightboxModal() {
                 <button
                   type="button"
                   onClick={() => setInfoTab("comments")}
-                  className={`flex flex-1 items-center justify-center gap-1 rounded-ctl py-1 text-[12px] font-medium transition-colors ${
+                  className={`flex flex-1 items-center justify-center gap-1 rounded-ctl py-1.5 text-[12px] font-medium transition-colors ${
                     infoTab === "comments" ? "bg-active text-fg" : "text-muted hover:text-fg"
                   }`}
                 >
                   <MessageSquare className="h-3.5 w-3.5" />
                   <span>{t.lightbox.comments}</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setShowInfo(false)}
+                  aria-label={t.topbar.close}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ctl text-muted hover:bg-raised hover:text-fg"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
 
               <div className="min-h-0 flex-1 overflow-y-auto p-3">
                 {infoTab === "details" ? (
                   <div className="space-y-4">
-                    {/* Quick actions */}
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
@@ -1267,7 +1280,6 @@ export function LightboxModal() {
                       </button>
                     </div>
 
-                    {/* Local collections picker */}
                     {collections.length > 0 && (
                       <div className="space-y-1">
                         <div className="text-[11px] font-medium uppercase tracking-wider text-faint">
@@ -1304,7 +1316,6 @@ export function LightboxModal() {
                       </div>
                     )}
 
-                    {/* Metadata grid */}
                     <dl className="tnum grid grid-cols-2 gap-y-1.5 rounded-ctl bg-canvas p-2.5 text-[11.5px]">
                       <dt className="text-faint">{t.lightbox.score}</dt>
                       <dd className="text-right font-mono text-fg">{post.score}</dd>
@@ -1367,7 +1378,6 @@ export function LightboxModal() {
                       </button>
                     )}
 
-                    {/* Grouped colored tags */}
                     <div className="space-y-3">
                       {groupedTags.map((group) => (
                         <div key={group.category}>
@@ -1393,7 +1403,7 @@ export function LightboxModal() {
                                 >
                                   {tagName}
                                 </button>
-                                <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/tag:opacity-100">
+                                <div className="flex shrink-0 items-center gap-0.5 opacity-100 sm:opacity-0 sm:transition-opacity sm:group-hover/tag:opacity-100">
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1401,7 +1411,7 @@ export function LightboxModal() {
                                       void appendTagToSearch(tagName, false);
                                     }}
                                     title={t.lightbox.addTag}
-                                    className="rounded-xs p-0.5 text-muted hover:bg-hover hover:text-ok"
+                                    className="rounded-xs p-1 text-muted hover:bg-hover hover:text-ok"
                                   >
                                     <Plus className="h-3 w-3" />
                                   </button>
@@ -1412,7 +1422,7 @@ export function LightboxModal() {
                                       void appendTagToSearch(tagName, true);
                                     }}
                                     title={t.lightbox.excludeTag}
-                                    className="rounded-xs p-0.5 text-muted hover:bg-hover hover:text-warn"
+                                    className="rounded-xs p-1 text-muted hover:bg-hover hover:text-warn"
                                   >
                                     <Minus className="h-3 w-3" />
                                   </button>
@@ -1420,7 +1430,7 @@ export function LightboxModal() {
                                     type="button"
                                     onClick={() => void addTagToBlacklist(tagName)}
                                     title={t.lightbox.blacklistTag}
-                                    className="rounded-xs p-0.5 text-muted hover:bg-hover hover:text-danger"
+                                    className="rounded-xs p-1 text-muted hover:bg-hover hover:text-danger"
                                   >
                                     <Ban className="h-3 w-3" />
                                   </button>
@@ -1459,6 +1469,218 @@ export function LightboxModal() {
             </aside>
           )}
         </div>
+
+        {/* Bottom Floating Reader Chrome — MangaLib scrubber + clean actions */}
+        <footer
+          style={
+            isMobileLayout
+              ? {
+                  paddingBottom: "max(0.5rem, var(--safe-bottom))",
+                  paddingLeft: "max(0.75rem, var(--safe-left))",
+                  paddingRight: "max(0.75rem, var(--safe-right))",
+                }
+              : undefined
+          }
+          className={`bp-reader-bar-bottom absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1.5 border-t border-line bg-panel/95 px-3 py-2 ${
+            chromeVisible && !showInfo ? "" : "bp-reader-bar-hidden"
+          }`}
+        >
+          {/* Page Scrubber Row */}
+          {list.length > 1 && (
+            <div className="flex items-center gap-2.5">
+              <span className="tnum min-w-[2.2rem] text-right font-mono text-[11.5px] text-fg">
+                {currentIndex + 1}
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={sliderMax}
+                step={1}
+                value={Math.max(0, currentIndex)}
+                dir={isRtlPaged ? "rtl" : "ltr"}
+                aria-label={t.lightbox.pageSliderLabel}
+                aria-valuetext={`${currentIndex + 1} / ${list.length}`}
+                style={sliderStyle}
+                onChange={(e) => {
+                  const idx = Number(e.target.value);
+                  if (Number.isFinite(idx)) {
+                    goToIndex(idx, { scrollWeb: true });
+                  }
+                }}
+                className="bp-reader-slider flex-1"
+              />
+              <span className="tnum min-w-[2.2rem] font-mono text-[11.5px] text-muted">
+                {list.length}
+              </span>
+              {canLoadMore && (
+                <button
+                  type="button"
+                  disabled={sourceLoading}
+                  onClick={triggerLoadMore}
+                  title={t.lightbox.loadMoreNext}
+                  className="flex h-7 shrink-0 items-center gap-1 rounded-pill bg-raised px-2 font-mono text-[11px] font-medium text-fg hover:bg-hover disabled:opacity-50"
+                >
+                  {sourceLoading ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Plus className="h-3 w-3" />
+                  )}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Bottom Action Row */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              {lightboxSource === "site_favorites" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void removeSiteFavorite(post);
+                    closeLightbox();
+                  }}
+                  aria-label={t.lightbox.removeSiteFavorite}
+                  title={t.lightbox.removeSiteFavorite}
+                  className="flex h-9 w-9 items-center justify-center rounded-ctl bg-raised text-danger hover:bg-danger/15"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void toggleSiteFavorite(post)}
+                  aria-label={
+                    siteFavoriteIds[post.uid]
+                      ? t.lightbox.removeSiteFavorite
+                      : t.lightbox.siteFavorite
+                  }
+                  title={
+                    siteFavoriteIds[post.uid]
+                      ? t.lightbox.removeSiteFavorite
+                      : t.lightbox.siteFavorite
+                  }
+                  className={`flex h-9 w-9 items-center justify-center rounded-ctl bg-raised hover:bg-hover ${
+                    siteFavoriteIds[post.uid]
+                      ? "text-danger"
+                      : "text-muted hover:text-danger"
+                  }`}
+                >
+                  <Heart
+                    className={`h-4 w-4 ${siteFavoriteIds[post.uid] ? "fill-current" : ""}`}
+                  />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void enqueueDownloads([post])}
+                aria-label={t.lightbox.download}
+                title={t.lightbox.download}
+                className="flex h-9 items-center gap-1.5 rounded-ctl bg-raised px-3 text-[12px] font-medium text-fg hover:bg-hover"
+              >
+                <Download className="h-4 w-4" />
+                <span className="hidden sm:inline">{t.lightbox.download}</span>
+              </button>
+
+              {!isVideo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextOrig = !useOriginal;
+                    setUseOriginal(nextOrig);
+                    setImgLoading(!isWebMode);
+                    setImgFailed(false);
+                  }}
+                  className={`flex h-9 items-center rounded-ctl px-2.5 text-[12px] font-medium transition-colors ${
+                    useOriginal
+                      ? "bg-active text-fg"
+                      : "bg-raised text-muted hover:bg-hover hover:text-fg"
+                  }`}
+                >
+                  {useOriginal ? t.lightbox.original : t.lightbox.sample}
+                </button>
+              )}
+
+              {!isWebMode && isVideo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const vid = videoRef.current;
+                    if (vid) vid.currentTime = Math.min(vid.duration || 999, vid.currentTime + 5);
+                  }}
+                  title="+5s"
+                  className="flex h-9 items-center gap-1 rounded-ctl bg-raised px-2.5 text-[12px] text-muted hover:bg-hover hover:text-fg"
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                  <span>+5s</span>
+                </button>
+              )}
+
+              {/* Desktop zoom stepper in paged mode */}
+              {!isMobileLayout && !isWebMode && !isVideo && (
+                <div className="ml-1 hidden items-center gap-0.5 rounded-ctl bg-canvas px-1 py-0.5 md:flex">
+                  <button
+                    type="button"
+                    onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
+                    className="rounded-badge p-1 text-muted hover:bg-raised hover:text-fg"
+                  >
+                    <ZoomOut className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="tnum w-10 text-center font-mono text-[11px] text-muted">
+                    {Math.round(zoom * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setZoom((z) => Math.min(5, +(z + 0.25).toFixed(2)))}
+                    className="rounded-badge p-1 text-muted hover:bg-raised hover:text-fg"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setZoom(1);
+                      setPan({ x: 0, y: 0 });
+                    }}
+                    title={t.lightbox.fit}
+                    className="rounded-badge p-1 text-muted hover:bg-raised hover:text-fg"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowReaderSettings(false);
+                setShowInfo((v) => !v);
+              }}
+              aria-label={t.lightbox.infoPanel}
+              title={t.lightbox.infoPanel}
+              className={`flex h-9 items-center gap-1.5 rounded-ctl px-3 text-[12px] font-medium transition-colors ${
+                showInfo
+                  ? "bg-active text-fg"
+                  : "bg-raised text-muted hover:bg-hover hover:text-fg"
+              }`}
+            >
+              <Info className="h-4 w-4" />
+              <span className="hidden sm:inline">{t.lightbox.details}</span>
+            </button>
+          </div>
+        </footer>
+
+        {/* Reader Settings Bottom Sheet / Popover */}
+        <ReaderSettingsSheet
+          open={showReaderSettings}
+          onClose={() => setShowReaderSettings(false)}
+          prefs={readerPrefs}
+          onUpdate={updateReaderPrefs}
+          language={settings.language}
+          isMobileLayout={isMobileLayout}
+        />
       </div>
     </ModalDialog>
   );

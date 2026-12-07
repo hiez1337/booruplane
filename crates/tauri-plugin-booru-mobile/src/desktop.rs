@@ -56,4 +56,20 @@ impl<R: Runtime> BooruMobile<R> {
             "share_file is only available on mobile targets".into(),
         ))
     }
+
+    pub async fn set_immersive_mode(&self, _enabled: bool) -> crate::Result<()> {
+        Ok(())
+    }
+
+    pub async fn set_volume_key_paging(&self, _enabled: bool) -> crate::Result<()> {
+        Ok(())
+    }
+
+    pub async fn set_back_interceptor(&self, _enabled: bool) -> crate::Result<()> {
+        Ok(())
+    }
+
+    pub async fn exit_app(&self) -> crate::Result<()> {
+        Ok(())
+    }
 }

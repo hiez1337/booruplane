@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-set-immersive-mode"
+description = "Enables the set_immersive_mode command without any pre-configured scope."
+commands.allow = ["set_immersive_mode"]
+
+[[permission]]
+identifier = "deny-set-immersive-mode"
+description = "Denies the set_immersive_mode command without any pre-configured scope."
+commands.deny = ["set_immersive_mode"]

@@ -3,6 +3,9 @@ import SwiftRs
 import Tauri
 
 #if os(iOS)
+import AVFoundation
+import MediaPlayer
+import ObjectiveC.runtime
 import Photos
 import UIKit
 import WebKit
@@ -54,6 +57,111 @@ private struct SaveGalleryResponse: Encodable {
 private struct ShareFileArgs: Decodable {
   let filePath: String
   let mimeType: String
+}
+
+private struct ToggleFlagArgs: Decodable {
+  let enabled: Bool
+}
+
+private enum BooruImmersiveState {
+  static var enabled = false
+  static weak var rootVC: UIViewController?
+  static var swizzled = false
+}
+
+private extension UIViewController {
+  @objc func bp_prefersStatusBarHidden() -> Bool {
+    if self === BooruImmersiveState.rootVC && BooruImmersiveState.enabled {
+      return true
+    }
+    return bp_prefersStatusBarHidden()
+  }
+
+  @objc func bp_prefersHomeIndicatorAutoHidden() -> Bool {
+    if self === BooruImmersiveState.rootVC && BooruImmersiveState.enabled {
+      return true
+    }
+    return bp_prefersHomeIndicatorAutoHidden()
+  }
+
+  static func bpInstallImmersiveSwizzleIfNeeded() {
+    guard !BooruImmersiveState.swizzled else { return }
+    BooruImmersiveState.swizzled = true
+    if let orig = class_getInstanceMethod(
+      UIViewController.self, #selector(getter: UIViewController.prefersStatusBarHidden)),
+      let repl = class_getInstanceMethod(
+        UIViewController.self, #selector(UIViewController.bp_prefersStatusBarHidden))
+    {
+      method_exchangeImplementations(orig, repl)
+    }
+    if let orig2 = class_getInstanceMethod(
+      UIViewController.self, #selector(getter: UIViewController.prefersHomeIndicatorAutoHidden)),
+      let repl2 = class_getInstanceMethod(
+        UIViewController.self, #selector(UIViewController.bp_prefersHomeIndicatorAutoHidden))
+    {
+      method_exchangeImplementations(orig2, repl2)
+    }
+  }
+}
+
+private final class VolumeKeyMonitor {
+  private var observation: NSKeyValueObservation?
+  private var hiddenVolumeView: MPVolumeView?
+  private var baselineVolume: Float = 0.5
+  private var suppressingReset = false
+
+  func start(hostView: UIView?, onDirection: @escaping (String) -> Void) {
+    stop()
+    let session = AVAudioSession.sharedInstance()
+    do {
+      try session.setCategory(.ambient, options: [.mixWithOthers])
+      try session.setActive(true)
+    } catch {
+      return
+    }
+
+    let volumeView = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))
+    volumeView.alpha = 0.001
+    hostView?.addSubview(volumeView)
+    hiddenVolumeView = volumeView
+
+    let current = session.outputVolume
+    let clamped = min(max(current, 0.12), 0.88)
+    baselineVolume = clamped
+    if abs(current - clamped) > 0.01 {
+      resetSlider(to: clamped)
+    }
+
+    observation = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
+      guard let self = self, let nextVal = change.newValue else { return }
+      if self.suppressingReset { return }
+      let diff = nextVal - self.baselineVolume
+      if abs(diff) < 0.005 { return }
+      let dir = diff > 0 ? "up" : "down"
+      onDirection(dir)
+      self.resetSlider(to: self.baselineVolume)
+    }
+  }
+
+  private func resetSlider(to value: Float) {
+    guard let slider = hiddenVolumeView?.subviews.first(where: { $0 is UISlider }) as? UISlider
+    else { return }
+    suppressingReset = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+      slider.value = value
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+        self?.suppressingReset = false
+      }
+    }
+  }
+
+  func stop() {
+    observation?.invalidate()
+    observation = nil
+    hiddenVolumeView?.removeFromSuperview()
+    hiddenVolumeView = nil
+    suppressingReset = false
+  }
 }
 
 private let blockedAdDomains: [String] = [
@@ -377,6 +485,30 @@ private final class SessionWorkerCoordinator: NSObject, WKNavigationDelegate, WK
 
 class BooruMobilePlugin: Plugin {
   private let worker = SessionWorkerCoordinator()
+  private let volumeMonitor = VolumeKeyMonitor()
+  private weak var mainWebView: WKWebView?
+
+  @objc public override func load(webview: WKWebView) {
+    super.load(webview: webview)
+    mainWebView = webview
+    DispatchQueue.main.async { [weak self] in
+      webview.allowsBackForwardNavigationGestures = false
+      UIViewController.bpInstallImmersiveSwizzleIfNeeded()
+      BooruImmersiveState.rootVC = self?.manager.viewController
+    }
+  }
+
+  private func dispatchWindowEvent(_ eventName: String, detailJson: String?) {
+    let js: String
+    if let detailJson = detailJson {
+      js = "window.dispatchEvent(new CustomEvent('\(eventName)', { detail: \(detailJson) }));"
+    } else {
+      js = "window.dispatchEvent(new CustomEvent('\(eventName)'));"
+    }
+    DispatchQueue.main.async { [weak self] in
+      self?.mainWebView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+  }
 
   @objc public func openLoginSheet(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(OpenLoginSheetArgs.self)
@@ -566,6 +698,45 @@ class BooruMobilePlugin: Plugin {
         invoke.resolve()
       }
     }
+  }
+
+  @objc public func setImmersiveMode(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(ToggleFlagArgs.self)
+    DispatchQueue.main.async { [weak self] in
+      UIViewController.bpInstallImmersiveSwizzleIfNeeded()
+      let vc = self?.manager.viewController
+      BooruImmersiveState.rootVC = vc
+      BooruImmersiveState.enabled = args.enabled
+      vc?.setNeedsStatusBarAppearanceUpdate()
+      vc?.setNeedsUpdateOfHomeIndicatorAutoHidden()
+      invoke.resolve()
+    }
+  }
+
+  @objc public func setVolumeKeyPaging(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(ToggleFlagArgs.self)
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else {
+        invoke.resolve()
+        return
+      }
+      if args.enabled {
+        self.volumeMonitor.start(hostView: self.manager.viewController?.view) { [weak self] dir in
+          self?.dispatchWindowEvent("bp:volume-key", detailJson: "{\"direction\":\"\(dir)\"}")
+        }
+      } else {
+        self.volumeMonitor.stop()
+      }
+      invoke.resolve()
+    }
+  }
+
+  @objc public func setBackInterceptor(_ invoke: Invoke) throws {
+    invoke.resolve()
+  }
+
+  @objc public func exitApp(_ invoke: Invoke) throws {
+    invoke.resolve()
   }
 }
 

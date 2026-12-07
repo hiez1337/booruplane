@@ -894,6 +894,71 @@ async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn set_mobile_immersive_mode(app: AppHandle, enabled: bool) -> Result<(), String> {
+    #[cfg(mobile)]
+    {
+        use tauri_plugin_booru_mobile::BooruMobileExt;
+        app.booru_mobile()
+            .set_immersive_mode(enabled)
+            .await
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(desktop)]
+    {
+        let _ = (app, enabled);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+async fn set_volume_key_paging(app: AppHandle, enabled: bool) -> Result<(), String> {
+    #[cfg(mobile)]
+    {
+        use tauri_plugin_booru_mobile::BooruMobileExt;
+        app.booru_mobile()
+            .set_volume_key_paging(enabled)
+            .await
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(desktop)]
+    {
+        let _ = (app, enabled);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+async fn set_mobile_back_interceptor(app: AppHandle, enabled: bool) -> Result<(), String> {
+    #[cfg(mobile)]
+    {
+        use tauri_plugin_booru_mobile::BooruMobileExt;
+        app.booru_mobile()
+            .set_back_interceptor(enabled)
+            .await
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(desktop)]
+    {
+        let _ = (app, enabled);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+async fn exit_mobile_app(app: AppHandle) -> Result<(), String> {
+    #[cfg(mobile)]
+    {
+        use tauri_plugin_booru_mobile::BooruMobileExt;
+        app.booru_mobile().exit_app().await.map_err(|e| e.to_string())
+    }
+    #[cfg(desktop)]
+    {
+        let _ = app;
+        Ok(())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
@@ -1060,6 +1125,10 @@ pub fn run() {
             get_cache_stats,
             clear_media_cache,
             open_external_url,
+            set_mobile_immersive_mode,
+            set_volume_key_paging,
+            set_mobile_back_interceptor,
+            exit_mobile_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BooruPlane");

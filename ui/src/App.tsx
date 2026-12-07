@@ -1,6 +1,7 @@
-import { AlertTriangle, Check, Info, Loader2 } from "lucide-react";
+import { AlertTriangle, Check, Eye, Info, Loader2 } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { api } from "./api";
 import { ContextMenuHost } from "./components/ContextMenu";
 import { LightboxModal } from "./components/LightboxModal";
 import { MasonryFeed } from "./components/MasonryFeed";
@@ -10,7 +11,7 @@ import { OnboardingModal } from "./components/OnboardingModal";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { getDict } from "./i18n";
-import { useIsMobileLayout } from "./lib/platform";
+import { useIsMobileLayout, useRuntimeInfo } from "./lib/platform";
 import { subscribeSystemTheme } from "./lib/theme";
 import { useAppStore } from "./store";
 
@@ -192,6 +193,14 @@ export default function App() {
     authRequired,
     filteredCount,
     toggleSidebar,
+    feedZenMode,
+    setFeedZenMode,
+    mobileChromeHidden,
+    setMobileChromeHidden,
+    lightboxPostUid,
+    readerImmersive,
+    hideSystemBars,
+    language,
   } = useAppStore(
     useShallow((s) => ({
       init: s.init,
@@ -209,11 +218,30 @@ export default function App() {
       authRequired: s.authRequired,
       filteredCount: s.filteredCount,
       toggleSidebar: s.toggleSidebar,
+      feedZenMode: s.feedZenMode,
+      setFeedZenMode: s.setFeedZenMode,
+      mobileChromeHidden: s.mobileChromeHidden,
+      setMobileChromeHidden: s.setMobileChromeHidden,
+      lightboxPostUid: s.lightboxPostUid,
+      readerImmersive: s.readerImmersive,
+      hideSystemBars: s.readerPrefs.hideSystemBars,
+      language: s.settings.language,
     }))
   );
 
+  const t = getDict(language);
+  const runtimeInfo = useRuntimeInfo();
   const isMobileLayout = useIsMobileLayout();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const lastBackExitAtRef = useRef(0);
+  const edgeSwipeRef = useRef<{ active: boolean; startX: number; startY: number }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+  });
+  const zenToastShownRef = useRef(false);
+
+  const feedOverlayMobile = isMobileLayout && !feedZenMode && section === "feed";
 
   const feedResetKey = `${activeSite}|${activeTags}|${ratingFilter ?? "all"}|${sortOrder}|${excludeAi}|${antiPromo}`;
 
@@ -224,6 +252,99 @@ export default function App() {
   useEffect(() => {
     void init();
   }, [init]);
+
+  // Reset mobile scroll-hidden bars when leaving the feed section
+  useEffect(() => {
+    if (section !== "feed" && !feedZenMode) {
+      setMobileChromeHidden(false);
+    }
+  }, [section, feedZenMode, setMobileChromeHidden]);
+
+  // Show subtle first-time hint when entering Zen mode so user knows how to exit
+  useEffect(() => {
+    if (feedZenMode && !zenToastShownRef.current) {
+      zenToastShownRef.current = true;
+      useAppStore.getState().showToast(t.toast.zenModeHint, "ok");
+    }
+  }, [feedZenMode, t.toast.zenModeHint]);
+
+  // Unified native mobile immersive status/navigation bar control
+  useEffect(() => {
+    if (!runtimeInfo.is_mobile) return;
+    const wantImmersive =
+      hideSystemBars &&
+      (lightboxPostUid !== null ? readerImmersive : feedZenMode);
+    void api.setMobileImmersiveMode(wantImmersive);
+  }, [runtimeInfo.is_mobile, hideSystemBars, lightboxPostUid, readerImmersive, feedZenMode]);
+
+  // Unified Android hardware/gesture Back interceptor (strict overlay -> reader -> history -> double-back exit)
+  useEffect(() => {
+    if (runtimeInfo.is_mobile) {
+      void api.setMobileBackInterceptor(true);
+    }
+    const onMobileBack = () => {
+      const ctxEv = new CustomEvent("bp:close-context-menu", { cancelable: true });
+      window.dispatchEvent(ctxEv);
+      if (ctxEv.defaultPrevented) return;
+
+      const s = useAppStore.getState();
+      if (s.cmdkOpen) {
+        s.setCmdkOpen(false);
+        return;
+      }
+      if (s.authModalOpen) {
+        s.setAuthModalOpen(false);
+        return;
+      }
+      if (s.onboardingOpen) {
+        s.setOnboardingOpen(false);
+        return;
+      }
+      if (drawerOpen) {
+        setDrawerOpen(false);
+        return;
+      }
+      if (s.lightboxPostUid !== null) {
+        const readerEv = new CustomEvent("bp:reader-back", { cancelable: true });
+        window.dispatchEvent(readerEv);
+        if (!readerEv.defaultPrevented) {
+          s.closeLightbox();
+        }
+        return;
+      }
+      if (s.feedZenMode) {
+        s.setFeedZenMode(false);
+        return;
+      }
+      if (s.selectMode) {
+        s.clearSelection();
+        s.toggleSelectMode();
+        return;
+      }
+      if (s.navIndex > 0) {
+        s.navigateBack();
+        return;
+      }
+      if (s.section !== "feed") {
+        s.setSection("feed");
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastBackExitAtRef.current < 2000) {
+        void api.exitMobileApp();
+      } else {
+        lastBackExitAtRef.current = now;
+        const dict = getDict(s.settings.language);
+        s.showToast(dict.toast.backAgainToExit, "warn");
+      }
+    };
+
+    window.addEventListener("bp:mobile-back", onMobileBack);
+    return () => {
+      window.removeEventListener("bp:mobile-back", onMobileBack);
+    };
+  }, [runtimeInfo.is_mobile, drawerOpen]);
 
   useEffect(() => {
     return subscribeSystemTheme(() => useAppStore.getState().settings.theme);
@@ -248,6 +369,33 @@ export default function App() {
         return;
       }
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const appState = useAppStore.getState();
+      if (
+        e.code === "KeyH" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        appState.lightboxPostUid === null &&
+        !appState.cmdkOpen &&
+        !appState.authModalOpen &&
+        !appState.onboardingOpen
+      ) {
+        e.preventDefault();
+        appState.toggleFeedZenMode();
+        return;
+      }
+      if (
+        e.key === "Escape" &&
+        appState.feedZenMode &&
+        appState.lightboxPostUid === null &&
+        !appState.cmdkOpen &&
+        !appState.authModalOpen &&
+        !appState.onboardingOpen
+      ) {
+        e.preventDefault();
+        appState.setFeedZenMode(false);
+        return;
+      }
       if (e.key === "[") {
         toggleSidebar();
       }
@@ -312,21 +460,61 @@ export default function App() {
   }, [toggleSidebar]);
 
   return (
-    <div className="flex h-full flex-col bg-bg text-fg">
+    <div
+      className="relative flex h-full flex-col bg-bg text-fg"
+      onTouchStart={(e) => {
+        if (!isMobileLayout || drawerOpen || lightboxPostUid !== null || e.touches.length !== 1) {
+          edgeSwipeRef.current.active = false;
+          return;
+        }
+        const t0 = e.touches[0];
+        edgeSwipeRef.current = {
+          active: t0.clientX <= 24,
+          startX: t0.clientX,
+          startY: t0.clientY,
+        };
+      }}
+      onTouchEnd={(e) => {
+        const st = edgeSwipeRef.current;
+        edgeSwipeRef.current.active = false;
+        if (!st.active || e.changedTouches.length !== 1) return;
+        const t0 = e.changedTouches[0];
+        const dx = t0.clientX - st.startX;
+        const dy = t0.clientY - st.startY;
+        if (dx > 72 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          const s = useAppStore.getState();
+          if (s.feedZenMode) {
+            s.setFeedZenMode(false);
+          } else if (s.navIndex > 0) {
+            s.navigateBack();
+          } else if (s.section !== "feed") {
+            s.setSection("feed");
+          } else {
+            setDrawerOpen(true);
+          }
+        }
+      }}
+    >
       <DownloadPoller />
-      <TopBar onOpenDrawer={() => setDrawerOpen(true)} />
+      {!feedZenMode && (
+        <TopBar
+          onOpenDrawer={() => setDrawerOpen(true)}
+          overlayMode={feedOverlayMobile}
+          hidden={feedOverlayMobile && mobileChromeHidden}
+        />
+      )}
 
       <div
         className={`flex min-h-0 flex-1 flex-col ${
-          isMobileLayout ? "gap-0 p-0" : "gap-1.5 p-1.5"
+          isMobileLayout || feedZenMode ? "gap-0 p-0" : "gap-1.5 p-1.5"
         }`}
       >
         <div className="relative flex min-h-0 flex-1 gap-1.5">
-          {!isMobileLayout && <Sidebar />}
+          {!isMobileLayout && !feedZenMode && <Sidebar />}
 
           <main
             className={`min-w-0 flex-1 isolate overflow-hidden bg-canvas ${
-              isMobileLayout ? "rounded-none" : "rounded-card"
+              isMobileLayout || feedZenMode ? "rounded-none" : "rounded-card"
             }`}
           >
             {section === "feed" && (
@@ -356,14 +544,41 @@ export default function App() {
           </main>
         </div>
 
-        {!isMobileLayout && <StatusFooter />}
+        {!isMobileLayout && !feedZenMode && <StatusFooter />}
       </div>
 
+      {isMobileLayout && !feedZenMode && (
+        <MobileNavBar
+          onOpenDrawer={() => setDrawerOpen(true)}
+          drawerOpen={drawerOpen}
+          overlayMode={feedOverlayMobile}
+          hidden={feedOverlayMobile && mobileChromeHidden}
+        />
+      )}
+
       {isMobileLayout && (
-        <>
-          <MobileNavBar onOpenDrawer={() => setDrawerOpen(true)} drawerOpen={drawerOpen} />
-          <MobileDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
-        </>
+        <MobileDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+      )}
+
+      {/* Subtle corner restore button when Feed Zen Mode hides all UI */}
+      {feedZenMode && (
+        <button
+          type="button"
+          onClick={() => setFeedZenMode(false)}
+          aria-label={t.topbar.exitZenMode}
+          title={`${t.topbar.exitZenMode} (H / Esc)`}
+          style={
+            isMobileLayout
+              ? {
+                  bottom: "max(1rem, var(--safe-bottom))",
+                  right: "max(1rem, var(--safe-right))",
+                }
+              : undefined
+          }
+          className="fixed bottom-4 right-4 z-40 flex h-10 w-10 items-center justify-center rounded-full border border-line-strong bg-panel/75 text-fg opacity-45 shadow-pop transition-opacity hover:opacity-100 focus-visible:opacity-100"
+        >
+          <Eye className="h-4 w-4" />
+        </button>
       )}
 
       <ModalLayer />
