@@ -313,7 +313,7 @@ dependencies = [
 
 [[package]]
 name = "booru-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -329,7 +329,7 @@ dependencies = [
 
 [[package]]
 name = "booruplane"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "booru-core",
  "image",
