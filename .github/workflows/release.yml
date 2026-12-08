@@ -242,6 +242,16 @@ jobs:
         with:
           shared-key: release-android-arm64
 
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: mobile-gradle-v1-${{ hashFiles('src-tauri/Cargo.toml', 'crates/tauri-plugin-booru-mobile/android/build.gradle.kts') }}
+          restore-keys: |
+            mobile-gradle-v1-
+
       - name: Configure Android SDK & NDK
         shell: bash
         run: |
@@ -456,6 +466,9 @@ jobs:
             -sdk iphoneos \
             -arch arm64 \
             -derivedDataPath build \
+            ONLY_ACTIVE_ARCH=YES \
+            ENABLE_BITCODE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \

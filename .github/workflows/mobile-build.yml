@@ -12,6 +12,14 @@ on:
           - both
           - android
           - ios
+      build_profile:
+        description: "Build speed profile (fast disables ThinLTO for ~2-3x faster test builds)"
+        required: false
+        default: "fast"
+        type: choice
+        options:
+          - fast
+          - release
 
 permissions:
   contents: read
@@ -29,6 +37,9 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
+      CARGO_PROFILE_RELEASE_LTO: ${{ inputs.build_profile == 'release' && 'thin' || 'false' }}
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ inputs.build_profile == 'release' && 's' || '2' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ inputs.build_profile == 'release' && '16' || '256' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,7 +71,17 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: mobile-android-arm64
+          shared-key: ${{ inputs.build_profile == 'release' && 'mobile-android-arm64' || 'mobile-android-arm64-fast' }}
+
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: mobile-gradle-v1-${{ hashFiles('src-tauri/Cargo.toml', 'crates/tauri-plugin-booru-mobile/android/build.gradle.kts') }}
+          restore-keys: |
+            mobile-gradle-v1-
 
       - name: Configure Android SDK & NDK
         shell: bash
@@ -190,6 +211,9 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
+      CARGO_PROFILE_RELEASE_LTO: ${{ inputs.build_profile == 'release' && 'thin' || 'false' }}
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ inputs.build_profile == 'release' && 's' || '2' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ inputs.build_profile == 'release' && '16' || '256' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -215,7 +239,7 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: mobile-ios-arm64
+          shared-key: ${{ inputs.build_profile == 'release' && 'mobile-ios-arm64' || 'mobile-ios-arm64-fast' }}
 
       - name: Ensure xcodegen is available
         shell: bash
@@ -294,6 +318,9 @@ jobs:
             -sdk iphoneos \
             -arch arm64 \
             -derivedDataPath build \
+            ONLY_ACTIVE_ARCH=YES \
+            ENABLE_BITCODE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
