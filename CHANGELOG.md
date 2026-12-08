@@ -2,6 +2,22 @@
 
 Все заметные изменения в **BooruPlane** фиксируются в этом файле.
 
+## [0.1.2](https://github.com/hiez1337/booruplane/compare/v0.1.1...v0.1.2) (2026-12-08)
+
+
+### Features
+
+* **mobile:** add Android and iOS support with native WebView auth and CI builds ([b2f1ce3](https://github.com/hiez1337/booruplane/commit/b2f1ce3c2cedc11086fa50494eb61b94cf5048ce))
+* **reader:** add MangaLib-style reader, Zen mode, volume paging, back stack, and iOS build fix ([6d983fd](https://github.com/hiez1337/booruplane/commit/6d983fdb76313b25374f6dfb109d44f53c4b10ad))
+* **reader:** restore desktop layout, fix strips and margins, add Zen peek, collection picker, preload, and iOS build fix ([91656e6](https://github.com/hiez1337/booruplane/commit/91656e66f58731812133aea1a4c1e71bccb28b4f))
+
+
+### Bug Fixes
+
+* **android:** subclass FileProvider to avoid Tauri manifest merger conflict ([211d2c2](https://github.com/hiez1337/booruplane/commit/211d2c2aea67efd8a7ed407e748e7cbaae56b578))
+* **ios:** bump Package.swift swift-tools-version to 5.5 for iOS 15 platform ([c37cba5](https://github.com/hiez1337/booruplane/commit/c37cba5b6c20a15bd8f1dcbe237e5c3930c010f9))
+* **ios:** disable WKWebView automatic content insets to remove bottom gap ([5913c3d](https://github.com/hiez1337/booruplane/commit/5913c3d432f5869af1d28a96a1371af0bee6cf91))
+
 ## [v0.1.1] — 2026-12-06
 
 ### Улучшено
