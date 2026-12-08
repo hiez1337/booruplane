@@ -493,6 +493,17 @@ class BooruMobilePlugin: Plugin {
     mainWebView = webview
     DispatchQueue.main.async { [weak self] in
       webview.allowsBackForwardNavigationGestures = false
+      // Prevent UIKit/WKWebView from automatically shrinking the scrollView viewport
+      // by safeAreaInsets (top + bottom ~93pt) when HTML uses viewport-fit=cover and
+      // CSS env(safe-area-inset-*), which otherwise leaves a solid black gap below
+      // fixed bottom bars and fullscreen dialogs on iOS.
+      webview.scrollView.contentInsetAdjustmentBehavior = .never
+      webview.scrollView.automaticallyAdjustsScrollIndicatorInsets = false
+      webview.scrollView.contentInset = .zero
+      webview.scrollView.scrollIndicatorInsets = .zero
+      if let superview = webview.superview {
+        webview.frame = superview.bounds
+      }
       UIViewController.bpInstallImmersiveSwizzleIfNeeded()
       BooruImmersiveState.rootVC = self?.manager.viewController
     }
